@@ -1,6 +1,6 @@
 # TCG Radar API 契約（v1 草案）
 
-給前端與後端共用的約定。**伺服器尚未實作**；標「核心已有」的規則已在 `backend/src/core/` 實作並測試。
+給前端與後端共用的約定。標「核心已有」的規則已在 `backend/src/core/` 實作並測試。
 規格以 `SPEC.md` 為準，畫面規則見 `design/DESIGN.md`。
 
 ## 共通約定
@@ -43,6 +43,7 @@
 | 409 | `DUPLICATE_LISTING`、`ALREADY_RESOLVED` | 同平台同商品編號已存在；待審項目已處理過 |
 | 413 | `FILE_TOO_LARGE` | CSV 超過上限（上限待定） |
 | 422 | `VALIDATION_FAILED` | 欄位內容不合法，`details` 列出每一項 |
+| 429 | `TOO_MANY_REQUESTS` | 登入嘗試過於頻繁 |
 | 500 | `INTERNAL` | 不外洩細節 |
 
 ## 共用型別
@@ -205,6 +206,7 @@
 ### `GET /cards/{id}/chart?grade=PSA-10&compare=ARS-10&period=180`
 ```json
 {
+  "from": "2026-06-29", "to": "2026-12-25", "lineUnit": "month",
   "series": [{
     "grade": "PSA-10",
     "points": [{ "saleId": "981", "soldOn": "2026-12-23", "priceJpy": 198000, "platformId": "demo_market", "outlier": null }],
@@ -213,7 +215,8 @@
 }
 ```
 `compare` 可省略，須為另一家公司。`points` 含期間內全部成交，舊到新。`line` 規則見 `DESIGN.md`「走勢圖」；只畫點時為空陣列。
-**每月／每季中位數的核心函式尚未實作。**
+- `lineUnit`：`month`、`quarter`，7 與 30 天為 `null`。兩條線一律用同一單位：「全部」期間從所有序列最早一筆成交的月份算到今天，超過 24 個日曆月就都改每季。
+- `from` 在「全部」期間為所有序列最早一筆成交的日期；沒有任何成交時為 `null`。
 
 ### `GET /search/suggestions?q=開闢`
 ```json
@@ -258,9 +261,27 @@
 - 只有站主指定的人能用，沒有公開註冊。所有 `/admin` 路徑預設拒絕。
 - 全程 HTTPS；密碼或權杖不進網址、紀錄檔與版控；能登出並撤銷。
 - 用 cookie 時要防 CSRF；登入嘗試要限流。
-- 留下誰在何時做了哪個寫入動作。目前資料表沒有操作者欄位，定案後再加。
+- 留下誰在何時做了哪個寫入動作。
 
 已定案：GitHub OAuth 登入，後端比對 GitHub 的數字使用者 ID（不用可改名的帳號名稱），不在 `ADMIN_GITHUB_ID` 內一律回 `403`。`ADMIN_GITHUB_ID` 未設定時拒絕所有人。OAuth 金鑰只放環境變數。
+
+| 端點 | 作用 |
+|---|---|
+| `GET /admin/auth/login` | 302 到 GitHub，帶一次性的 `state`。後台未設定 OAuth 時回 403 |
+| `GET /admin/auth/callback` | GitHub 導回。成功時建立工作階段並 302 到 `/admin`；失敗時 302 到 `/admin/login?error=forbidden`、`expired` 或 `failed`，網址不帶其他資訊 |
+| `GET /admin/me` | `{ "githubId": "1", "login": "name", "csrfToken": "…" }`，未登入回 401 |
+| `POST /admin/auth/logout` | 撤銷工作階段，204 |
+
+- 工作階段是隨機權杖，放在 `HttpOnly`、`SameSite=Lax` 的 cookie（HTTPS 時加 `Secure`），資料庫只存雜湊值，7 天到期。不保存 GitHub 的 access token。
+- 每次請求都重新比對 `ADMIN_GITHUB_ID`，改了環境變數舊的工作階段就失效。
+- 所有寫入要帶標頭 `X-CSRF-Token`，值取自 `/admin/me`；`Origin` 與 `PUBLIC_ORIGIN` 不同時拒絕。兩者都回 403。
+- 寫入動作記在 `admin_audit_log`：時間、GitHub ID、動作、對象。與寫入同一個交易。
+- 後台回應一律 `Cache-Control: no-store`。
+
+後台回應與公開端點用同一個外層。`meta.isDemo` 是站台的資料種類，不代表清單內每一項。
+
+### `GET /admin/platforms`
+`{ "items": [{ "id": "demo_market", "name": "Demo", "isActive": true }] }`，給手動新增的平台選單。選卡片用 `GET /search/suggestions`。
 
 ### 寫入的共通規則
 - `isDemo` 必填，沒有預設值。同一批匯入只能是一種。
