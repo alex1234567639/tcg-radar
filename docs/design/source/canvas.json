@@ -1,0 +1,107 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-24T13:02:07Z"
+ },
+ "title": "TCG Radar 介面設計",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "HomeMobile.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 2518,
+   "title": "首頁 手機"
+  },
+  "Main.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 1440,
+   "h": 1824,
+   "title": "首頁 桌機",
+   "expand": "fill"
+  },
+  "ListMobile.dc.html": {
+   "x": 0,
+   "y": 2838,
+   "w": 390,
+   "h": 2247,
+   "title": "列表 手機"
+  },
+  "ListDesktop.dc.html": {
+   "x": 470,
+   "y": 2838,
+   "w": 1440,
+   "h": 1256,
+   "title": "列表 桌機",
+   "expand": "fill"
+  },
+  "DetailMobile.dc.html": {
+   "x": 0,
+   "y": 5405,
+   "w": 390,
+   "h": 3040,
+   "title": "卡片詳情 手機"
+  },
+  "DetailDesktop.dc.html": {
+   "x": 470,
+   "y": 5405,
+   "w": 1440,
+   "h": 2376,
+   "title": "卡片詳情 桌機",
+   "expand": "fill"
+  },
+  "States.dc.html": {
+   "x": 470,
+   "y": 8765,
+   "w": 1440,
+   "h": 3002,
+   "title": "狀態與稀有度",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "HomeMobile.dc.html",
+  "Main.dc.html",
+  "ListMobile.dc.html",
+  "ListDesktop.dc.html",
+  "DetailMobile.dc.html",
+  "DetailDesktop.dc.html",
+  "States.dc.html"
+ ],
+ "notes": {
+  "t0": {
+   "x": 0,
+   "y": -230,
+   "text": "首頁",
+   "kind": "title1",
+   "maxW": 1200
+  },
+  "t1": {
+   "x": 0,
+   "y": 2608,
+   "text": "卡片列表",
+   "kind": "title1",
+   "maxW": 1200
+  },
+  "t2": {
+   "x": 0,
+   "y": 5175,
+   "text": "卡片詳情",
+   "kind": "title1",
+   "maxW": 1200
+  },
+  "t3": {
+   "x": 0,
+   "y": 8535,
+   "text": "狀態",
+   "kind": "title1",
+   "maxW": 1200
+  }
+ },
+ "designSystems": []
+}

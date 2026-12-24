@@ -1,0 +1,86 @@
+-- Checks that schema.sql rejects bad rows. Run on a throwaway database after schema.sql:
+--   psql -v ON_ERROR_STOP=1 -f schema.sql -f schema.check.sql
+-- All rows are demo values, and everything is rolled back.
+
+BEGIN;
+
+CREATE FUNCTION pg_temp.must_fail(label text, expected text, statement text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE actual text;
+BEGIN
+  BEGIN
+    EXECUTE statement;
+  EXCEPTION WHEN OTHERS THEN
+    actual := SQLSTATE;
+  END;
+  IF actual IS DISTINCT FROM expected THEN
+    RAISE EXCEPTION 'FAILED %: expected %, got %', label, expected, coalesce(actual, 'success');
+  END IF;
+  RAISE NOTICE 'ok %', label;
+END $$;
+
+-- Inserts a valid sale with some columns overridden.
+CREATE FUNCTION pg_temp.sale(overrides jsonb) RETURNS text LANGUAGE sql AS $$
+  SELECT format('INSERT INTO sales (%s) VALUES (%s)',
+    string_agg(quote_ident(key), ','), string_agg(quote_nullable(value), ','))
+  FROM jsonb_each_text(jsonb_build_object(
+    'card_print_id', (SELECT min(id) FROM card_prints), 'grading_company', 'PSA', 'grade', '10',
+    'platform_id', 'demo_market', 'listing_id', 'new', 'url', 'https://example.com/1',
+    'price_jpy', 1000, 'sold_on', '2026-01-05', 'is_demo', true) || overrides)
+$$;
+
+INSERT INTO sets (game, code, era) VALUES ('yugioh', 'SM', 2);
+INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-51', 'relief' FROM sets;
+INSERT INTO platforms (id, name) VALUES ('demo_market', 'Demo'), ('demo_other', 'Demo 2');
+INSERT INTO import_batches (source, is_demo) VALUES ('csv', true);
+DO $$ BEGIN
+  EXECUTE pg_temp.sale('{"listing_id":"x1"}');
+  EXECUTE pg_temp.sale('{"listing_id":"x1","platform_id":"demo_other"}');
+  EXECUTE pg_temp.sale('{"listing_id":"x2","grading_company":"ARS","grade":"10+"}');
+  EXECUTE pg_temp.sale('{"listing_id":"x3","grade":"8.5"}');
+  EXECUTE pg_temp.sale(jsonb_build_object('listing_id', 'x4', 'import_batch_id', (SELECT min(id) FROM import_batches)));
+END $$;
+
+SELECT pg_temp.must_fail('duplicate platform + listing', '23505', pg_temp.sale('{"listing_id":"x1"}'));
+SELECT pg_temp.must_fail('zero price', '23514', pg_temp.sale('{"price_jpy":0}'));
+SELECT pg_temp.must_fail('javascript url', '23514', pg_temp.sale('{"url":"javascript:alert(1)"}'));
+SELECT pg_temp.must_fail('empty listing id', '23514', pg_temp.sale('{"listing_id":""}'));
+SELECT pg_temp.must_fail('PSA 10+', '23514', pg_temp.sale('{"grade":"10+"}'));
+SELECT pg_temp.must_fail('PSA 9.5', '23514', pg_temp.sale('{"grade":"9.5"}'));
+SELECT pg_temp.must_fail('unknown company', '23514', pg_temp.sale('{"grading_company":"BGS"}'));
+SELECT pg_temp.must_fail('unknown platform', '23503', pg_temp.sale('{"platform_id":"nowhere"}'));
+SELECT pg_temp.must_fail('unknown card', '23503', pg_temp.sale('{"card_print_id":-1}'));
+SELECT pg_temp.must_fail('is_demo missing', '23502', pg_temp.sale('{"is_demo":null}'));
+SELECT pg_temp.must_fail('dead link without a check time', '23514', pg_temp.sale('{"link_status":"dead"}'));
+SELECT pg_temp.must_fail('real sale in a demo batch', '23503',
+  pg_temp.sale(jsonb_build_object('is_demo', false, 'import_batch_id', (SELECT min(id) FROM import_batches))));
+SELECT pg_temp.must_fail('era 8', '23514', $$INSERT INTO sets (game, code, era) VALUES ('yugioh', 'Z', 8)$$);
+SELECT pg_temp.must_fail('era missing', '23514', $$INSERT INTO sets (game, code) VALUES ('yugioh', 'Z')$$);
+SELECT pg_temp.must_fail('rarity out of scope', '23514',
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-52', 'ultra' FROM sets$$);
+SELECT pg_temp.must_fail('English card number', '23514',
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-EN052', 'relief' FROM sets$$);
+SELECT pg_temp.must_fail('print in a set of another game', '23503',
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, 'pokemon', '001', 'x' FROM sets$$);
+SELECT pg_temp.must_fail('duplicate print', '23505',
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-51', 'relief' FROM sets$$);
+SELECT pg_temp.must_fail('unknown locale', '23514',
+  $$INSERT INTO card_names SELECT id, 'fr', 'x' FROM card_prints$$);
+SELECT pg_temp.must_fail('completed batch with rows unaccounted for', '23514',
+  $$UPDATE import_batches SET status = 'completed', total_rows = 2, accepted_rows = 1$$);
+SELECT pg_temp.must_fail('card with sales cannot be deleted', '23503', $$DELETE FROM card_prints$$);
+
+INSERT INTO review_queue (is_demo, verdict, reasons, title, platform_id, listing_id, url, price_jpy, sold_on, parsed)
+VALUES (true, 'needs_review', '{GRADE_NOT_FOUND}', 't', 'demo_market', 'r1', 'https://example.com', 1, '2026-01-05', '{}');
+SELECT pg_temp.must_fail('second pending review of a listing', '23505',
+  $$INSERT INTO review_queue (is_demo, verdict, reasons, title, platform_id, listing_id, url, price_jpy, sold_on, parsed)
+    SELECT is_demo, verdict, reasons, title, platform_id, listing_id, url, price_jpy, sold_on, parsed FROM review_queue$$);
+SELECT pg_temp.must_fail('review without a reason', '23514', $$UPDATE review_queue SET reasons = '{}'$$);
+SELECT pg_temp.must_fail('approved without a sale', '23514',
+  $$UPDATE review_queue SET status = 'approved', resolved_at = now()$$);
+SELECT pg_temp.must_fail('zero exchange rate', '23514',
+  $$INSERT INTO exchange_rates VALUES ('TWD', '2026-01-05', 0, 'demo')$$);
+SELECT pg_temp.must_fail('unsupported currency', '23514',
+  $$INSERT INTO exchange_rates VALUES ('EUR', '2026-01-05', 1, 'demo')$$);
+
+ROLLBACK;

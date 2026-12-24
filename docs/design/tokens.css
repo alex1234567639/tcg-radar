@@ -1,0 +1,89 @@
+/* TCG Radar 設計變數。用法與元件規則見 DESIGN.md。 */
+:root {
+  /* 底色 */
+  --c-page: #ffffff;
+  --c-tray: #eaf0eb;        /* 標本盤：首頁搜尋區、選取列、骨架 */
+  --c-tray-line: #c9d4cc;   /* 標本盤上的線 */
+  --c-line: #dde2de;        /* 一般分隔線 */
+  --c-line-strong: #6f7a73; /* 輸入框、可點元件外框（對白底 ≥ 3:1） */
+
+  /* 文字：三階，對 --c-page 與 --c-tray 皆 ≥ 4.5:1 */
+  --c-ink: #17201c;
+  --c-ink-2: #46514b;
+  --c-ink-3: #5a655f;
+
+  /* 主色：索引綠。連結、主要按鈕、已選取。例外：首頁搜尋鈕用 --c-ink */
+  --c-brand: #0e5a47;
+  --c-brand-press: #0a4637;
+  --c-on-brand: #ffffff;
+
+  /* 標示 */
+  --c-demo: #ffe27a;        /* 只給「示範資料」 */
+  --c-demo-ink: #3a2d00;
+  --c-warn-bg: #fdf0e2;     /* 異常價、樣本少 */
+  --c-warn-ink: #7a3d06;
+  --c-muted-bg: #eef0ee;    /* 失效連結、停用 */
+
+  /* 圖表：顏色跟著鑑定公司走，不隨篩選改變；ARS 另以方形標記區分 */
+  --c-psa: #1f5fbf;
+  --c-ars: #b4560b;
+  --c-grid: #e4e8e5;
+
+  /* 稀有度：浮雕 */
+  --c-relief-base: #e3e7e0;
+  --c-relief-hi: #ffffff;
+  --c-relief-lo: #8d978f;
+
+  /* 字體 */
+  --f-ui: "Libre Franklin", "Noto Sans TC", "Noto Sans JP", "PingFang TC", "Hiragino Sans", "Microsoft JhengHei", sans-serif;
+  --f-ja: "Libre Franklin", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --f-plate: "Noto Serif TC", "Noto Serif JP", "Songti TC", "Hiragino Mincho ProN", serif;
+
+  /* 字級 / 行高 */
+  --t-12: 0.75rem;   /* 只給圖表刻度、小標籤 */
+  --t-13: 0.8125rem; /* 次要資訊 */
+  --t-15: 0.9375rem; /* 介面、表格 */
+  --t-16: 1rem;      /* 內文、輸入框（避免 iOS 放大） */
+  --t-18: 1.125rem;  /* 列表價格、首頁搜尋框、品牌名 */
+  --t-21: 1.3125rem; /* 區塊標題 */
+  --t-28: 1.75rem;   /* 手機各頁標題 */
+  --t-40: 2.5rem;    /* 桌機頁標題、手機主要價格 */
+  --t-48: 3rem;      /* 桌機首頁標題、桌機主要價格 */
+  --lh-tight: 1.2;
+  --lh-ui: 1.45;
+  --lh-text: 1.7;
+  --w-regular: 400;
+  --w-medium: 500;
+  --w-bold: 700;     /* 價格、卡名、區塊標題 */
+  --w-heavy: 800;    /* 頁標題、主要價格、分數、品牌名 */
+  --w-plate: 900;    /* 只給稀有度牌的字 */
+
+  /* 間距：4 的倍數 */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 72px;
+
+  /* 圓角：刻意偏方，像印刷型錄 */
+  --r-plate: 2px;
+  --r-control: 4px;
+  --r-tab: 6px;       /* 只用在索引標籤的下緣 */
+
+  /* 尺寸 */
+  --tap: 44px;
+  --page-max: 1200px;
+  --gutter: 16px;     /* 桌機 32px */
+  --rail: 264px;
+
+  /* 焦點：用 outline，不用 box-shadow，才不會被已選取樣式蓋掉 */
+  --c-focus: #17201c;
+  --focus-w: 3px;
+}
+
+@media (min-width: 900px) {
+  :root { --gutter: 32px; }
+}

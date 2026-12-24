@@ -1,0 +1,168 @@
+-- TCG Radar schema (PostgreSQL 14+). Load into an empty database.
+-- Prices are whole Japanese yen. Dates of sale are calendar dates in Asia/Tokyo.
+
+BEGIN;
+
+CREATE TABLE games (
+  id         text PRIMARY KEY CHECK (id IN ('yugioh', 'pokemon', 'onepiece')),
+  is_enabled boolean NOT NULL DEFAULT false
+);
+INSERT INTO games (id, is_enabled) VALUES ('yugioh', true), ('pokemon', false), ('onepiece', false);
+
+CREATE TABLE sets (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  game        text NOT NULL REFERENCES games (id),
+  code        text NOT NULL CHECK (code ~ '^[A-Z0-9]+$'),
+  era         smallint,
+  name_ja     text,
+  name_zh_tw  text,
+  name_en     text,
+  released_on date,
+  UNIQUE (game, code),
+  UNIQUE (id, game),
+  -- v1 scope: Yu-Gi-Oh! eras 2 to 7.
+  CONSTRAINT sets_era_scope CHECK (game <> 'yugioh' OR (era IS NOT NULL AND era BETWEEN 2 AND 7))
+);
+CREATE INDEX sets_game_era_idx ON sets (game, era);
+
+CREATE TABLE card_prints (
+  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  set_id          bigint NOT NULL,
+  game            text NOT NULL,
+  card_number     text NOT NULL CHECK (card_number = upper(btrim(card_number)) AND card_number <> ''),
+  -- For searches typed without the hyphen.
+  card_number_key text GENERATED ALWAYS AS (replace(card_number, '-', '')) STORED,
+  rarity          text NOT NULL,
+  -- Whether the number also exists in a rarity not recorded here; see parse-title.ts.
+  other_rarities  text NOT NULL DEFAULT 'unknown' CHECK (other_rarities IN ('none', 'exist', 'unknown')),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (set_id, game) REFERENCES sets (id, game),
+  UNIQUE (game, card_number, rarity),
+  CONSTRAINT card_prints_yugioh_shape CHECK (
+    game <> 'yugioh'
+    OR (rarity IN ('relief', 'holographic') AND card_number ~ '^[A-Z0-9]{2,6}-(JP)?[A-Z]?[0-9]{2,3}$')
+  )
+);
+CREATE INDEX card_prints_set_idx ON card_prints (set_id, game);
+CREATE INDEX card_prints_number_key_idx ON card_prints (card_number_key text_pattern_ops);
+
+CREATE TABLE card_names (
+  card_print_id bigint NOT NULL REFERENCES card_prints (id) ON DELETE CASCADE,
+  locale        text NOT NULL CHECK (locale IN ('zh-TW', 'ja', 'en')),
+  name          text NOT NULL CHECK (btrim(name) <> ''),
+  PRIMARY KEY (card_print_id, locale)
+);
+
+-- Extra search terms: nicknames, readings, alternative translations.
+CREATE TABLE card_aliases (
+  id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  card_print_id    bigint NOT NULL REFERENCES card_prints (id) ON DELETE CASCADE,
+  locale           text CHECK (locale IN ('zh-TW', 'ja', 'en')),
+  alias            text NOT NULL CHECK (btrim(alias) <> ''),
+  -- Written by the application with normalizeText(), so searches and titles use one rule.
+  alias_normalized text NOT NULL CHECK (btrim(alias_normalized) <> ''),
+  UNIQUE (card_print_id, alias_normalized)
+);
+CREATE INDEX card_aliases_search_idx ON card_aliases (alias_normalized text_pattern_ops);
+
+CREATE TABLE platforms (
+  id           text PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]*$'),
+  name         text NOT NULL CHECK (btrim(name) <> ''),
+  homepage_url text CHECK (homepage_url ~* '^https?://[^[:space:]/]+'),
+  is_active    boolean NOT NULL DEFAULT true
+);
+
+CREATE TABLE import_batches (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  source        text NOT NULL CHECK (source IN ('manual', 'csv', 'adapter')),
+  file_name     text,
+  is_demo       boolean NOT NULL,
+  status        text NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'completed', 'failed')),
+  total_rows    integer NOT NULL DEFAULT 0 CHECK (total_rows >= 0),
+  accepted_rows integer NOT NULL DEFAULT 0 CHECK (accepted_rows >= 0),
+  review_rows   integer NOT NULL DEFAULT 0 CHECK (review_rows >= 0),
+  rejected_rows integer NOT NULL DEFAULT 0 CHECK (rejected_rows >= 0),
+  error_rows    integer NOT NULL DEFAULT 0 CHECK (error_rows >= 0),
+  row_errors    jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(row_errors) = 'array'),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (id, is_demo),
+  -- A finished import accounts for every row.
+  CONSTRAINT import_batches_rows_add_up CHECK (
+    status <> 'completed' OR total_rows = accepted_rows + review_rows + rejected_rows + error_rows
+  )
+);
+
+CREATE TABLE sales (
+  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  card_print_id   bigint NOT NULL REFERENCES card_prints (id),
+  grading_company text NOT NULL,
+  grade           text NOT NULL,
+  platform_id     text NOT NULL REFERENCES platforms (id),
+  listing_id      text NOT NULL CHECK (listing_id ~ '^[^[:space:]]+$'),
+  url             text NOT NULL CHECK (url ~* '^https?://[^[:space:]/]+[^[:space:]]*$'),
+  price_jpy       integer NOT NULL CHECK (price_jpy > 0),
+  sold_on         date NOT NULL CHECK (sold_on >= DATE '1999-01-01'),
+  title           text,
+  -- No default: every writer must say whether the row is demo data.
+  is_demo         boolean NOT NULL,
+  link_status     text NOT NULL DEFAULT 'unknown' CHECK (link_status IN ('unknown', 'alive', 'dead')),
+  link_checked_at timestamptz,
+  import_batch_id bigint,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (platform_id, listing_id),
+  FOREIGN KEY (import_batch_id, is_demo) REFERENCES import_batches (id, is_demo),
+  CONSTRAINT sales_grade_valid CHECK (
+    (grading_company = 'PSA' AND grade ~ '^([1-9]|10|[1-8]\.5)$')
+    OR (grading_company = 'ARS' AND grade ~ '^([1-9]|10|10\+)$')
+  ),
+  CONSTRAINT sales_link_checked CHECK (link_status = 'unknown' OR link_checked_at IS NOT NULL)
+);
+CREATE INDEX sales_stats_idx ON sales (card_print_id, grading_company, grade, sold_on DESC);
+CREATE INDEX sales_recent_idx ON sales (sold_on DESC, id DESC);
+CREATE INDEX sales_batch_idx ON sales (import_batch_id);
+
+COMMENT ON TABLE sales IS
+  'Outliers are computed when statistics are read and are neither stored nor deleted. Dead links keep their row.';
+
+CREATE TABLE review_queue (
+  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  import_batch_id bigint,
+  is_demo         boolean NOT NULL,
+  verdict         text NOT NULL CHECK (verdict IN ('needs_review', 'rejected')),
+  reasons         text[] NOT NULL CHECK (cardinality(reasons) > 0),
+  title           text NOT NULL,
+  platform_id     text NOT NULL REFERENCES platforms (id),
+  listing_id      text NOT NULL CHECK (listing_id ~ '^[^[:space:]]+$'),
+  url             text NOT NULL CHECK (url ~* '^https?://[^[:space:]/]+[^[:space:]]*$'),
+  price_jpy       integer NOT NULL CHECK (price_jpy > 0),
+  sold_on         date NOT NULL CHECK (sold_on >= DATE '1999-01-01'),
+  -- The parser's partial reading, shown to the reviewer as a suggestion.
+  parsed          jsonb NOT NULL CHECK (jsonb_typeof(parsed) = 'object'),
+  status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'dismissed')),
+  sale_id         bigint UNIQUE REFERENCES sales (id),
+  note            text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  resolved_at     timestamptz,
+  FOREIGN KEY (import_batch_id, is_demo) REFERENCES import_batches (id, is_demo),
+  CONSTRAINT review_queue_resolution CHECK (
+    (status = 'pending' AND sale_id IS NULL AND resolved_at IS NULL)
+    OR (status = 'approved' AND sale_id IS NOT NULL AND resolved_at IS NOT NULL)
+    OR (status = 'dismissed' AND sale_id IS NULL AND resolved_at IS NOT NULL)
+  )
+);
+CREATE UNIQUE INDEX review_queue_one_pending_idx ON review_queue (platform_id, listing_id) WHERE status = 'pending';
+CREATE INDEX review_queue_status_idx ON review_queue (status, created_at);
+CREATE INDEX review_queue_batch_idx ON review_queue (import_batch_id);
+
+CREATE TABLE exchange_rates (
+  quote_currency text NOT NULL CHECK (quote_currency IN ('TWD', 'USD')),
+  rate_date      date NOT NULL,
+  -- Units of quote_currency for 1 JPY.
+  rate           numeric(18, 10) NOT NULL CHECK (rate > 0 AND rate <> 'NaN'),
+  source         text NOT NULL CHECK (btrim(source) <> ''),
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (quote_currency, rate_date)
+);
+
+COMMIT;
