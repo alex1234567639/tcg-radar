@@ -44,17 +44,21 @@ watch(() => page.value, () => {
   closeMenu()
   closeSearch()
 })
+function closeLayers() {
+  panel.value?.close()
+  closeMenu()
+  closeSearch()
+}
 onMounted(() => {
   // The mobile layers have no place on the desktop layout.
   const desktop = window.matchMedia('(min-width: 900px)')
-  const onChange = () => {
-    if (!desktop.matches) return
-    panel.value?.close()
-    closeMenu()
-    closeSearch()
-  }
+  const onChange = () => desktop.matches && closeLayers()
   desktop.addEventListener('change', onChange)
-  onBeforeUnmount(() => desktop.removeEventListener('change', onChange))
+  window.addEventListener('popstate', closeLayers)
+  onBeforeUnmount(() => {
+    desktop.removeEventListener('change', onChange)
+    window.removeEventListener('popstate', closeLayers)
+  })
 })
 </script>
 

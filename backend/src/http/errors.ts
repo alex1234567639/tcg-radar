@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 const STATUS = {
   INVALID_PARAMETER: 400,
@@ -34,6 +34,14 @@ export class ApiError extends Error {
 }
 
 const body = (code: ErrorCode, message: string, details: readonly unknown[] = []) => ({ error: { code, message, details } });
+
+/**
+ * Errors Fastify raises before routing (a URL such as %ZZ). Its own reply has another shape and repeats
+ * the URL, so the answer says nothing about the request.
+ */
+export function frameworkErrors(_error: Error, _request: FastifyRequest, reply: FastifyReply): void {
+  reply.code(400).send(body('INVALID_PARAMETER', 'Malformed request'));
+}
 
 export function registerErrorHandling(app: FastifyInstance): void {
   app.setNotFoundHandler((_request, reply) => reply.code(404).send(body('NOT_FOUND', 'No such endpoint')));

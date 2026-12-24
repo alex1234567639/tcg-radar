@@ -4,6 +4,7 @@ import type { ListQuery, ListSort } from '#core/list-query.ts'
 import type { CardListData } from '~/types/api'
 
 const { t } = useI18n()
+useFocusOnArrival().claim()
 const route = useRoute()
 const listLink = useListLink()
 
@@ -90,7 +91,11 @@ const openFilters = (event: Event) => dialog.value?.open(query.value, event.curr
 watch(() => route.fullPath, () => dialog.value?.close())
 
 const top = useTemplateRef<HTMLElement>('top')
-const toTop = () => top.value?.scrollIntoView({ block: 'start' })
+// The pager link may not survive the page change, so the list's heading takes the focus.
+function toTop() {
+  top.value?.scrollIntoView({ block: 'start' })
+  moveFocus(heading.value, { preventScroll: true })
+}
 const pageLink = (page: number) => listLink({ ...query.value, page })
 
 const suggestedLink = computed(() =>

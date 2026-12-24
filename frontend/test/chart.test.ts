@@ -56,3 +56,19 @@ test('the nearest sale is chosen by horizontal distance', () => {
   assert.equal(nearestPoint(points, 9999, 0)!.saleId, '4')
   assert.equal(nearestPoint([], 0, 0), null)
 })
+
+test('a small step gets enough decimals for every tick to read differently', () => {
+  const ticks = priceTicks([21200, 21300])
+  for (const [locale, expected] of [
+    ['zh-TW', ['2.12 萬', '2.125 萬', '2.13 萬']],
+    ['ja', ['2.12万', '2.125万', '2.13万']],
+    ['en', ['21.2k', '21.25k', '21.3k']],
+  ] as const) assert.deepEqual(ticks.map((v) => tickLabel(v, locale)), [...expected])
+
+  for (const locale of ['zh-TW', 'ja', 'en']) {
+    for (const prices of [[21200, 21210], [999_990, 1_000_020], [9990, 10_020], [1_234_500, 1_234_600], [5000, 5000]]) {
+      const labels = priceTicks(prices).map((v) => tickLabel(v, locale))
+      assert.equal(new Set(labels).size, labels.length, `${locale} ${labels.join()}`)
+    }
+  }
+})

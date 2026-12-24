@@ -5,6 +5,8 @@ const props = defineProps<{ detail: CardDetailData }>()
 const route = useRoute()
 const { locale } = useI18n()
 const localePath = useLocalePath()
+const arrival = useFocusOnArrival()
+arrival.claim()
 
 const card = computed(() => props.detail.card)
 // The other two languages, under the title.
@@ -24,6 +26,11 @@ const rarities = computed(() => [
 function link(id: string) {
   const { grade, period } = route.query
   return localePath({ path: `/cards/${id}`, query: { ...(grade ? { grade } : {}), ...(period ? { period } : {}) } })
+}
+// The switch is rebuilt with the other card's page; keep the focus on it.
+function follow(event: MouseEvent, id: string) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return
+  arrival.request(link(id), '.sib a[aria-current]')
 }
 </script>
 
@@ -45,7 +52,7 @@ function link(id: string) {
     <div v-if="detail.otherRarities.length" class="idn-side">
       <p class="sub dsk">{{ $t('detail.rarityNote') }}</p>
       <div class="sib" role="group" :aria-label="$t('detail.siblingGroup')">
-        <NuxtLink v-for="r in rarities" :key="r.id" :to="link(r.id)" :aria-current="r.current ? 'true' : undefined" replace>
+        <NuxtLink v-for="r in rarities" :key="r.id" :to="link(r.id)" :aria-current="r.current ? 'true' : undefined" replace @click="follow($event, r.id)">
           <RarityMark :rarity="r.rarity" />
         </NuxtLink>
       </div>

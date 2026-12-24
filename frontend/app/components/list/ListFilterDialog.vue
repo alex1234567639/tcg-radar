@@ -24,12 +24,13 @@ async function count() {
   if (mine === latest && result.ok) total.value = result.data.total
 }
 
-function open(query: ListQuery, from: HTMLElement) {
+async function open(query: ListQuery, from: HTMLElement) {
   anchor = from
   invalid.value = false
   draft.value = { ...query }
-  dialog.value?.showModal()
   count()
+  await nextTick()
+  dialog.value?.showModal()
 }
 const close = () => dialog.value?.close()
 

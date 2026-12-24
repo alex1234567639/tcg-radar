@@ -18,7 +18,7 @@
       "twd": "Taiwan dollar NT$",
       "usd": "US dollar US$"
     },
-    "cardImageAlt": "Image of {name}",
+    "cardImageAlt": "Card image of {name}",
     "srGradeLabel": "{grade}, ",
     "a11y": {
       "up": "Up",

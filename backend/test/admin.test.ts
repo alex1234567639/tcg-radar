@@ -326,6 +326,21 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     assert.ok(logs.includes('visible-keyword'), 'public queries are still logged');
   });
 
+  it('answers an admin URL that cannot be decoded without repeating or logging it', async () => {
+    logs = '';
+    const query = '?code=oauth-code-secret&state=oauth-state-secret';
+    for (const path of [`${BASE}/%ZZ`, `${BASE}/reviews/%ZZ/approve`, `${BASE}/auth/callback%ZZ`, '/api/v1/%61dmin/%ZZ']) {
+      for (const method of ['GET', 'POST'] as const) {
+        const res = await app.inject({ method, url: path + query });
+        assert.deepEqual([res.statusCode, res.json()], [400, {
+          error: { code: 'INVALID_PARAMETER', message: 'Malformed request', details: [] },
+        }], path);
+        assert.equal(res.headers['set-cookie'], undefined);
+      }
+    }
+    assert.ok(!logs.includes('secret'), logs.split('\n').find((l) => l.includes('secret')));
+  });
+
   // ---------- writes ----------
 
   it('lists platforms', async () => {

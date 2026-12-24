@@ -18,7 +18,7 @@
       "twd": "新台幣 NT$",
       "usd": "美元 US$"
     },
-    "cardImageAlt": "{name} 的卡圖",
+    "cardImageAlt": "「{name}」卡圖",
     "srGradeLabel": "{grade}，",
     "a11y": {
       "up": "上漲",

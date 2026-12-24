@@ -57,6 +57,16 @@ const selectCell = (grade: GradeToken) => {
 // Adding a comparison pins the grade, so that it cannot move underneath it.
 const setCompare = (grade: GradeToken | null) => go({ grade: selected.value, compare: grade })
 
+// The button leaves with the empty state, so the section's heading takes the focus.
+const chartHeading = useTemplateRef<HTMLElement>('chartHeading')
+function showAll(grade: GradeToken) {
+  moveFocus(chartHeading.value)
+  go({ period: 'all', grade })
+}
+
+// Numbers that do not (yet) match the pressed period are dimmed.
+const stale = computed(() => stats.pending.value || !!stats.error.value)
+
 // Drops a comparison from the URL once it no longer applies (for example after a period change).
 onMounted(() => {
   watch(
@@ -125,7 +135,7 @@ useSeoMeta({
           <ErrorState v-if="stats.error.value" :title="$t('states.errorTitle')" @retry="stats.refresh" />
           <LoadingRows v-if="!stats.data.value && !stats.error.value" />
           <template v-if="stats.data.value">
-            <div :class="{ dim: stats.pending.value }">
+            <div :class="{ dim: stale }">
               <DetailGradeLadder :entries="entries" :selected="selected" :period="period" @select="selectCell" />
             </div>
             <p class="note">
@@ -139,26 +149,26 @@ useSeoMeta({
         <template v-if="current">
           <section class="sec">
             <div class="hd">
-              <h2>{{ $t('detail.chartTitle', { grade: formatGradeLabel(current.stats.grade) }) }}</h2>
+              <h2 ref="chartHeading">{{ $t('detail.chartTitle', { grade: formatGradeLabel(current.stats.grade) }) }}</h2>
               <DemoTag :show="stats.meta.value?.isDemo" />
               <span class="sub">{{ range }}</span>
             </div>
             <div v-if="current.stats.count > 0" class="focus">
-              <DetailSummary :stats="current.stats" :class="{ dim: stats.pending.value }" />
+              <DetailSummary :stats="current.stats" :class="{ dim: stale }" />
               <DetailChart
                 :path="chartPath"
                 :grade="current.stats.grade"
                 :compare="compare"
                 :options="options"
                 :period="period"
-                :dim="stats.pending.value"
+                :dim="stale"
                 @compare="setCompare"
               />
             </div>
-            <div v-else class="state" :class="{ dim: stats.pending.value }">
+            <div v-else class="state" :class="{ dim: stale }">
               <p class="msg">{{ $t('states.noSalesPeriod', { days: period }) }}</p>
               <p>{{ $t('states.lastSoldInfo', { date: fullDate(current.lastSale.soldOn), price: formatYen(current.lastSale.priceJpy) }) }}</p>
-              <button type="button" class="btn" @click="go({ period: 'all', grade: current.stats.grade })">{{ $t('states.switchToAll') }}</button>
+              <button type="button" class="btn" @click="showAll(current.stats.grade)">{{ $t('states.switchToAll') }}</button>
             </div>
           </section>
 
@@ -166,7 +176,7 @@ useSeoMeta({
             v-if="current.stats.count > 0"
             v-slot="{ total }"
             :base="salesPath"
-            :dim="stats.pending.value"
+            :dim="stale"
           >
             <div class="hd">
               <h2>{{ $t('detail.recordsTitle', { grade: formatGradeLabel(current.stats.grade) }) }}</h2>

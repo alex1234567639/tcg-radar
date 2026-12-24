@@ -286,4 +286,13 @@ describe('public endpoints', { skip: !TEST_DATABASE_URL }, () => {
     const r = (await get('/rates', real)).data;
     assert.deepEqual(r.rates, { TWD: { rate: 0.21, date: day(3), ageDays: 3, isDemo: false }, USD: null });
   });
+
+  it('answers a URL that cannot be decoded in the documented error shape', async () => {
+    for (const url of ['/cards/%ZZ', '/cards/%E0%A4%A', '/%']) {
+      const res = await get(url);
+      assert.deepEqual([res.status, res.body], [400, {
+        error: { code: 'INVALID_PARAMETER', message: 'Malformed request', details: [] },
+      }], url);
+    }
+  });
 });

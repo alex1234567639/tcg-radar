@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { registerAdminRoutes } from './admin/routes.ts';
 import type { AppContext } from './http/context.ts';
-import { registerErrorHandling } from './http/errors.ts';
+import { frameworkErrors, registerErrorHandling } from './http/errors.ts';
 import { registerPublicRoutes } from './public/routes.ts';
 
 /**
@@ -32,7 +32,7 @@ function withSafeUrls(logger: NonNullable<FastifyServerOptions['logger']>) {
 }
 
 export async function buildApp(ctx: AppContext, options: FastifyServerOptions = {}): Promise<FastifyInstance> {
-  const settings: FastifyServerOptions = { trustProxy: ctx.config.trustProxy, ...options };
+  const settings: FastifyServerOptions = { trustProxy: ctx.config.trustProxy, frameworkErrors, ...options };
   if (options.logger) settings.logger = withSafeUrls(options.logger);
   const app = Fastify(settings) as FastifyInstance;
   registerErrorHandling(app);

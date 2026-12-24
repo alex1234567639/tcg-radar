@@ -19,9 +19,25 @@ const { data, error, pending, refresh } = useApi<ChartData>(() => props.path)
 
 const open = ref(false)
 watch(() => [props.grade, props.period], () => (open.value = false))
-function add(grade: GradeToken) {
+
+// Adding, removing or closing takes away the button that was pressed; its counterpart takes over.
+const toggle = useTemplateRef<HTMLButtonElement>('toggle')
+const remove = useTemplateRef<HTMLButtonElement>('remove')
+let refocus = false
+watch(() => props.compare, () => {
+  if (!refocus) return
+  refocus = false
+  moveFocus(remove.value ?? toggle.value)
+}, { flush: 'post' })
+function setCompare(grade: GradeToken | null) {
   open.value = false
+  refocus = true
   emit('compare', grade)
+}
+async function closeList() {
+  open.value = false
+  await nextTick()
+  moveFocus(toggle.value)
 }
 
 // The server cannot know the width: it draws three, CSS shows the closest, and the browser then redraws.
@@ -37,8 +53,14 @@ onMounted(() => {
 })
 onUnmounted(() => observer?.disconnect())
 
+// The period of the chart on screen: it lags behind the props while loading and after a failure.
+const shown = ref(props.period)
+watch(data, () => (shown.value = props.period))
+const stale = computed(() => !!error.value && !!data.value)
+const loading = computed(() => props.dim || (pending.value && !!data.value))
+
 const hasPoints = computed(() => !!data.value?.series.some((s) => s.points.length))
-const range = computed(() => (props.period === 'all' ? t('detail.periodAll') : t('detail.periodRecent', { days: props.period })))
+const range = computed(() => (shown.value === 'all' ? t('detail.periodAll') : t('detail.periodRecent', { days: shown.value })))
 const label = computed(() => t('detail.chartLabel', {
   grades: (data.value?.series ?? []).map((s) => formatGradeLabel(s.grade)).join(locale.value === 'en' ? ', ' : '、'),
   range: range.value,
@@ -98,10 +120,11 @@ const companyOf = (grade: GradeToken) => splitGrade(grade).company
 </script>
 
 <template>
-  <figure class="chart" :class="{ dim: dim || (pending && data) }">
+  <figure class="chart" :class="{ dim: loading }">
     <ErrorState v-if="error" :title="$t('states.errorTitle')" @retry="refresh" />
     <LoadingRows v-if="!data && !error" />
-    <template v-if="data">
+    <div v-if="data" :class="{ dim: stale && !loading }">
+      <p v-if="stale && shown !== period" class="sub">{{ range }}</p>
       <div class="lg">
         <span v-for="s in data.series" :key="s.grade">
           <svg viewBox="0 0 22 12" aria-hidden="true" :class="companyOf(s.grade).toLowerCase()">
@@ -110,16 +133,16 @@ const companyOf = (grade: GradeToken) => splitGrade(grade).company
             <rect v-else x="7" y="2" width="8" height="8" />
           </svg>{{ formatGradeLabel(s.grade) }}
         </span>
-        <button v-if="compare" type="button" class="tb cmp" @click="emit('compare', null)">
+        <button v-if="compare" ref="remove" type="button" class="tb cmp" @click="setCompare(null)">
           <AppIcon name="close" small />{{ $t('detail.compareRemove', { grade: formatGradeLabel(compare) }) }}
         </button>
-        <button v-else-if="options.length" type="button" class="tb cmp" :aria-expanded="open" @click="open = !open">
+        <button v-else-if="options.length" ref="toggle" type="button" class="tb cmp" :aria-expanded="open" @click="open = !open">
           {{ $t('detail.compareAdd') }}<AppIcon name="down" small />
         </button>
       </div>
-      <div v-if="open && !compare" class="cmp-list" @keydown.esc="open = false">
+      <div v-if="open && !compare" class="cmp-list" @keydown.esc="closeList">
         <div class="opt">
-          <button v-for="o in options" :key="o" type="button" @click="add(o)">{{ formatGradeLabel(o) }}</button>
+          <button v-for="o in options" :key="o" type="button" @click="setCompare(o)">{{ formatGradeLabel(o) }}</button>
         </div>
         <p class="note">{{ $t('detail.compareNote') }}</p>
       </div>
@@ -155,6 +178,6 @@ const companyOf = (grade: GradeToken) => splitGrade(grade).company
         <p class="vh" aria-live="polite">{{ tip ? `${tip.head} ${tip.price} ${tip.platform}` : '' }}</p>
       </div>
       <p class="note"><Clauses :text="note" /></p>
-    </template>
+    </div>
   </figure>
 </template>

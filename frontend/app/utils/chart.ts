@@ -25,11 +25,15 @@ export function priceTicks(values: readonly number[]): number[] {
   }
 }
 
-/** Hand written so that the server and the browser format identically. */
+/**
+ * Hand written so that the server and the browser format identically. Ticks are whole yen, so four
+ * decimals show them exactly: rounding any shorter would give neighbours with a small step one label.
+ */
 export function tickLabel(value: number, locale: string): string {
-  if (locale === 'en') return value >= 1000 ? `${Number((value / 1000).toFixed(2)).toLocaleString('en-US')}k` : String(value)
+  const short = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 4 })
+  if (locale === 'en') return value >= 1000 ? `${short(value / 1000)}k` : String(value)
   if (value < 10_000) return value.toLocaleString('en-US')
-  return `${Number((value / 10_000).toFixed(2)).toLocaleString('en-US')}${locale === 'ja' ? '万' : ' 萬'}`
+  return `${short(value / 10_000)}${locale === 'ja' ? '万' : ' 萬'}`
 }
 
 /** Day ticks for short periods, month starts otherwise, thinned so that labels never touch. */

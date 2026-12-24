@@ -39,7 +39,27 @@ const step = (first: number) =>
   Math.min(MORE_SALES, total.value - (expanded.value ? items.value.length : Math.min(items.value.length, first)))
 const steps = computed(() => ({ desktop: step(FIRST_SALES.desktop), mobile: step(FIRST_SALES.mobile) }))
 
+const section = useTemplateRef<HTMLElement>('section')
+const moreArea = useTemplateRef<HTMLElement>('moreArea')
+const stale = computed(() => !!error.value && !!data.value)
+const loading = computed(() => props.dim || (pending.value && !!data.value))
+const visibleRows = () =>
+  [...section.value!.querySelectorAll<HTMLElement>('.rec tbody tr, li.sale')].filter((row) => row.offsetParent)
+
 async function showMore() {
+  if (busy.value) return
+  const held = !!moreArea.value?.contains(document.activeElement)
+  const before = visibleRows().length
+  await loadMore()
+  await nextTick()
+  if (!held || (document.activeElement !== document.body && !moreArea.value?.contains(document.activeElement))) return
+  // The button (or "reload" after a failure); with nothing left to load, the first of the new rows.
+  const button = moreArea.value?.querySelector('button')
+  if (button) moveFocus(button)
+  else moveFocus(visibleRows()[before])
+}
+
+async function loadMore() {
   const mobile = window.matchMedia('(max-width: 899.98px)').matches
   const visible = expanded.value
     ? items.value.length
@@ -71,11 +91,11 @@ const alive = (sale: Sale) => sale.linkStatus !== 'dead' && isWebUrl(sale.url)
 </script>
 
 <template>
-  <section class="sec" :class="{ dim: dim || (pending && data) }">
-    <slot :total="data ? total : null" />
+  <section ref="section" class="sec" :class="{ dim: loading }">
+    <slot :total="data && !stale ? total : null" />
     <ErrorState v-if="error" :title="$t('states.errorTitle')" @retry="refresh" />
     <LoadingRows v-if="!data && !error" />
-    <template v-if="data">
+    <div v-if="data" :class="{ dim: stale && !loading }">
       <div class="dsk">
         <table class="t rec">
           <thead>
@@ -115,16 +135,19 @@ const alive = (sale: Sale) => sale.linkStatus !== 'dead' && isWebUrl(sale.url)
           <span v-if="outlier" class="tg"><span class="tag warn"><AppIcon name="warn" small />{{ $t(outlier === 'high' ? 'states.outlierHigh' : 'states.outlierLow') }}</span></span>
         </li>
       </ul>
-      <ErrorState v-if="failed" :title="$t('states.errorTitle')" @retry="showMore" />
-      <p v-else-if="steps.mobile > 0" class="more-p" :class="{ 'mob-only': steps.desktop <= 0 }">
-        <button type="button" class="btn" :disabled="busy" @click="showMore">
-          <span class="mob-only">{{ $t('detail.showMore', { count: steps.mobile }, steps.mobile) }}</span>
-          <span class="dsk-i">{{ $t('detail.showMore', { count: steps.desktop }, steps.desktop) }}</span>
-        </button>
-      </p>
+      <!-- aria-disabled, not disabled: a disabled button drops the focus. -->
+      <div v-if="!stale" ref="moreArea">
+        <ErrorState v-if="failed" :title="$t('states.errorTitle')" @retry="showMore" />
+        <p v-else-if="steps.mobile > 0" class="more-p" :class="{ 'mob-only': steps.desktop <= 0 }">
+          <button type="button" class="btn" :aria-disabled="busy" @click="showMore">
+            <span class="mob-only">{{ $t('detail.showMore', { count: steps.mobile }, steps.mobile) }}</span>
+            <span class="dsk-i">{{ $t('detail.showMore', { count: steps.desktop }, steps.desktop) }}</span>
+          </button>
+        </p>
+      </div>
       <p class="note">
         <Clauses :text="$t('detail.outlierNote')" />{{ $i18n.locale === 'en' ? ' ' : '' }}<Clauses :text="$t('detail.recordKept')" />
       </p>
-    </template>
+    </div>
   </section>
 </template>

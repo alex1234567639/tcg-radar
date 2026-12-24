@@ -11,6 +11,7 @@ const emit = defineEmits<{ done: [] }>()
 
 const route = useRoute()
 const localePath = useLocalePath()
+const arrival = useFocusOnArrival()
 const getRouteBaseName = useRouteBaseName()
 const onList = computed(() => getRouteBaseName(route) === 'cards')
 const keywordFromUrl = () => (onList.value ? parseListQuery(searchOf(route.fullPath)).query.q : '')
@@ -82,9 +83,14 @@ async function move(step: 1 | -1) {
   if (active.value >= 0) list.value?.querySelector(`#${CSS.escape(optionId(active.value))}`)?.scrollIntoView({ block: 'nearest' })
 }
 
-async function go(path: string) {
+/** The new page takes the focus: the box may be gone with the old one. */
+function leaveFor(path: string) {
   close()
   emit('done')
+  arrival.request(path, 'main h1')
+}
+async function go(path: string) {
+  leaveFor(path)
   await navigateTo(path)
 }
 const submit = () => go(resultsLink.value)
@@ -107,10 +113,9 @@ function keydown(event: KeyboardEvent) {
 }
 
 /** Following a link in the list: NuxtLink navigates; a modified click leaves this page as it is. */
-function follow(event: MouseEvent) {
+function follow(event: MouseEvent, path: string) {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return
-  close()
-  emit('done')
+  leaveFor(path)
 }
 function focusout(event: FocusEvent) {
   // The full-screen layer stays open when the phone keyboard is put away.
@@ -163,13 +168,13 @@ onMounted(() => {
           <li v-for="(item, i) in items" :key="item.card.id" role="presentation">
             <NuxtLink
               :id="optionId(i)" role="option" tabindex="-1" :class="{ on: active === i }" :aria-selected="active === i"
-              :to="cardPath(item.card.id)" @click="follow"
+              :to="cardPath(item.card.id)" @click="follow($event, cardPath(item.card.id))"
             ><SearchOption :item="item" /></NuxtLink>
           </li>
           <li role="presentation">
             <NuxtLink
               :id="optionId(items.length)" role="option" tabindex="-1" class="all" :class="{ on: active === items.length }"
-              :aria-selected="active === items.length" :aria-current="undefined" :to="resultsLink" @click="follow"
+              :aria-selected="active === items.length" :aria-current="undefined" :to="resultsLink" @click="follow($event, resultsLink)"
             ><AppIcon name="search" />{{ $t('search.viewAllResults', { keyword: trimmed }) }}</NuxtLink>
           </li>
         </template>

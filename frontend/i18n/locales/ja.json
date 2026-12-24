@@ -18,7 +18,7 @@
       "twd": "新台湾ドル NT$",
       "usd": "米ドル US$"
     },
-    "cardImageAlt": "{name}のカード画像",
+    "cardImageAlt": "「{name}」のカード画像",
     "srGradeLabel": "{grade}、",
     "a11y": {
       "up": "上昇",
