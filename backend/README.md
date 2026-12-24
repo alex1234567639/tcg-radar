@@ -1,22 +1,35 @@
 # TCG Radar 後端
 
-目前只有核心邏輯（純函式）與資料庫結構，尚無 API 伺服器。規格見 `../docs/SPEC.md`，API 契約見 `../docs/API.md`。
+規格見 `../docs/SPEC.md`，API 契約見 `../docs/API.md`。
 
 ## 執行
 
-需要 Node.js 22.18 以上，目前沒有任何 npm 相依。
+需要 Node.js 22.18 以上（直接執行 TypeScript，不需編譯）與 PostgreSQL。
 
 ```sh
-npm test                 # 單元測試
-npm run typecheck        # 檢查 src/，需要全域 tsc
-npm run typecheck:test   # 連同測試一起檢查，需要 @types/node（尚未列入相依）
+npm install
+cp .env.example .env     # 填 DATASET（demo 或 real）與 DATABASE_URL
+psql -v ON_ERROR_STOP=1 -d <空的資料庫> -f db/schema.sql
+npm run seed:demo        # 只限 DATASET=demo
+npm run dev              # 或 npm start；預設 http://127.0.0.1:3001
 ```
 
-資料庫（請用空的資料庫；第二行只在拋棄式資料庫執行）：
+- `seed:demo` 載入虛構的卡片（卡號 `DEMO2` 至 `DEMO7`）、平台、成交與匯率，可重複執行：先清掉示範資料再重建，卡片 id 會改變。`DATASET` 不是 `demo`，或資料庫已有真實成交時拒絕執行。它使用 `ADMIN_DATABASE_URL`，需要能新增與刪除上述資料表的角色（開發時用資料表擁有者）。
+- `DATASET=real` 時伺服器啟動後及每小時檢查一次，當天（東京）還沒成功抓過匯率就更新；失敗只記 log，沿用舊值。也可手動執行 `npm run rates:update`。`DATASET=demo` 不連外。寫入匯率走 `ADMIN_DATABASE_URL`。
+- 目錄與搜尋索引放在記憶體。後台寫入後立即重建；從程序外改資料庫（例如跑 seed），最多 30 秒後生效。
 
 ```sh
-psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.sql
-psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql   # 驗證約束會擋下錯誤資料，需要能建立角色的帳號
+npm test                 # 沒設 TEST_DATABASE_URL 時略過資料庫測試
+npm run typecheck
+npm run typecheck:test
+```
+
+`TEST_DATABASE_URL` 指向可建立資料庫的 PostgreSQL，例如 `postgres://USER:PASSWORD@localhost:5432/postgres`；測試會建立並刪除暫時的資料庫。
+
+驗證資料庫約束（只在拋棄式資料庫執行，需要能建立角色的帳號）：
+
+```sh
+psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql
 ```
 
 ## 模組（`src/core/`）
@@ -34,6 +47,8 @@ psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql   # 驗證約束�
 | `dataset.ts` | 示範與真實資料分開，混用時丟出錯誤 |
 | `search.ts` | 卡片搜尋、排序、相符欄位與底線範圍 |
 | `list-query.ts` | 列表網址的解析與產生、分數代號 |
+| `card-list.ts` | 卡片列表的篩選、欄位、排序與分頁 |
+| `price-line.ts` | 走勢圖的每月或每季中位數線 |
 | `rankings.ts` | 首頁漲跌與成交量排行 |
 | `currency.ts` | 換算、選取匯率、驗證匯率來源的回應 |
 | `ids.ts` | id 比較（資料庫 id 以字串傳遞，`10` 要排在 `9` 之後） |
@@ -58,6 +73,7 @@ CSV 必填欄位：`sold_on`、`price_jpy`、`platform`、`listing_id`、`url`�
 - **異常價**：取價格的對數，與中位數的距離超過 `max(3.5 × MAD ÷ 0.6745, ln 1.5)` 即標示。
   MAD 為 0 時只剩後者，也就是高於中位數 1.5 倍或低於其 1/1.5。少於 5 筆不判定，此時排除異常後的平均為 `null`。
   異常標記依期間計算，不寫入資料庫。
+- **走勢線**：點放在該月（季）落在期間內部分的中間日；天數為偶數時取較早的那天。「全部」期間含頭尾超過 24 個日曆月時改每季。
 
 ## 卡圖
 
@@ -68,6 +84,39 @@ CSV 必填欄位：`sold_on`、`price_jpy`、`platform`、`listing_id`、`url`�
 - 圖片由站主提供，程式不下載。
 
 代表字存在 `card_prints.plate_glyph`，剛好一個字，可不填；讀取時用 `coalesce(plate_glyph, left(繁中卡名, 1))`。
+
+## 後台登入與資料庫角色
+
+端點契約見 `../docs/API.md`「後台端點」。
+
+**GitHub OAuth App**：Authorization callback URL 填 `<PUBLIC_ORIGIN>/api/v1/admin/auth/callback`。設定 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`ADMIN_GITHUB_ID`（數字 id，可從 `https://api.github.com/users/<帳號>` 查）；缺任何一個，後台拒絕所有人。不要求任何 scope。`PUBLIC_ORIGIN` 必須是瀏覽器實際使用的來源，正式站用 `https:`，cookie 才會加 `Secure`。
+
+**部署注意**：
+
+- 登入兩端點每個來源 IP 每分鐘各 10 次。伺服器預設不信任 `X-Forwarded-For`（任何人都能偽造），所以放在反向代理後面時，所有人共用代理的 IP 與同一個額度，別人可以讓站主暫時無法登入。請在代理上依真實 IP 限流；若要讓本程式分辨，需在建立 Fastify 時把 `trustProxy` 設成代理的位址（目前沒有這個設定）。
+- callback 的網址帶 OAuth `code`，本程式不寫進紀錄；代理的存取紀錄也要略過它的查詢字串。
+- 尚未完成的登入狀態存在記憶體，只支援單一伺服器程序。
+
+**資料庫角色**：`DATABASE_URL`（公開端點）與 `ADMIN_DATABASE_URL`（後台）用兩個不同的角色，都不是資料表擁有者。以擁有者執行一次（角色名稱與密碼自訂，密碼不進版控）：
+
+```sql
+CREATE ROLE tcg_public LOGIN;
+CREATE ROLE tcg_admin LOGIN;
+
+GRANT SELECT ON games, sets, card_prints, card_names, card_aliases, public_card_images,
+  platforms, sales, exchange_rates TO tcg_public;
+
+GRANT SELECT ON games, sets, card_prints, card_names, card_aliases, public_card_images, platforms TO tcg_admin;
+GRANT SELECT, INSERT ON sales TO tcg_admin;
+GRANT SELECT, INSERT, UPDATE ON import_batches, review_queue TO tcg_admin;
+GRANT SELECT, INSERT, DELETE ON admin_sessions TO tcg_admin;
+GRANT INSERT ON admin_audit_log TO tcg_admin;
+GRANT SELECT, INSERT, UPDATE ON exchange_rates TO tcg_admin;  -- 匯率更新
+```
+
+公開角色讀不到 `card_images`、工作階段、紀錄與待審清單。後台角色不能修改或刪除稽核紀錄，也讀不到 `card_images`。
+
+**CSV 上限**：5 MB（`src/admin/imports.ts` 的 `MAX_CSV_BYTES`）。商品編號最長 200 字、網址 2000 字、標題與備註 1000 字（手動輸入）。
 
 ## 搜尋
 
@@ -112,6 +161,8 @@ WHERE card_number_key LIKE p OR regexp_replace(card_number, '-(JP)?', '') LIKE p
 ## 列表網址
 
 參數與規則見 `../docs/API.md` 的 `GET /cards`。`parseListQuery()` 不會丟出例外，略過的值列在 `dropped`。`serializeListQuery()` 產生唯一的標準寫法，再解析會得到相同內容。
+
+`selectCards()` 的順序：先篩選（價格以所有可能的欄位判斷），再去掉篩選結果中沒有成交的低分欄，最後依留下的欄位排序。低分欄若沒有成交，也不可能讓任何卡通過價格篩選，所以先後不影響結果。
 
 ## 匯率
 

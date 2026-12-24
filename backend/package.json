@@ -11,7 +11,9 @@
     "dev": "node --watch --env-file-if-exists=.env src/server.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "typecheck:test": "tsc --noEmit -p tsconfig.test.json"
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "seed:demo": "node --env-file-if-exists=.env src/cli/seed-demo.ts",
+    "rates:update": "node --env-file-if-exists=.env src/cli/update-rates.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

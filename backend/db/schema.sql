@@ -123,6 +123,8 @@ CREATE TABLE import_batches (
   rejected_rows integer NOT NULL DEFAULT 0 CHECK (rejected_rows >= 0),
   error_rows    integer NOT NULL DEFAULT 0 CHECK (error_rows >= 0),
   row_errors    jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(row_errors) = 'array'),
+  -- Headers of the file that no field uses, kept so an old import reads the same as when it was made.
+  ignored_columns text[] NOT NULL DEFAULT '{}',
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (id, is_demo),
   -- A finished import accounts for every row.
@@ -202,6 +204,24 @@ CREATE TABLE exchange_rates (
   source         text NOT NULL CHECK (btrim(source) <> ''),
   created_at     timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (quote_currency, rate_date)
+);
+
+-- Sign-in sessions of the site owner. Only a hash of the cookie's token is stored.
+CREATE TABLE admin_sessions (
+  token_hash text PRIMARY KEY CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+  github_id  text NOT NULL CHECK (github_id ~ '^[1-9][0-9]*$'),
+  login      text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL CHECK (expires_at > created_at)
+);
+
+-- Who changed what and when. Written in the same transaction as the change.
+CREATE TABLE admin_audit_log (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  github_id  text NOT NULL CHECK (github_id ~ '^[1-9][0-9]*$'),
+  action     text NOT NULL CHECK (btrim(action) <> ''),
+  target     text NOT NULL CHECK (btrim(target) <> '')
 );
 
 COMMIT;

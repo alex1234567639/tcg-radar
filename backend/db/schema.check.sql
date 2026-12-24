@@ -83,6 +83,18 @@ SELECT pg_temp.must_fail('zero exchange rate', '23514',
 SELECT pg_temp.must_fail('unsupported currency', '23514',
   $$INSERT INTO exchange_rates VALUES ('EUR', '2026-01-05', 1, 'demo')$$);
 
+-- ---------- admin sessions and audit log ----------
+
+INSERT INTO admin_sessions (token_hash, github_id, login, expires_at)
+  VALUES (repeat('a', 64), '1', 'demo', now() + interval '7 days');
+INSERT INTO admin_audit_log (github_id, action, target) VALUES ('1', 'sale.create', 'sale:1');
+SELECT pg_temp.must_fail('session token not hashed', '23514',
+  $$INSERT INTO admin_sessions (token_hash, github_id, login, expires_at) VALUES ('plain', '1', 'd', now() + interval '1 day')$$);
+SELECT pg_temp.must_fail('session expiring before it starts', '23514', $$UPDATE admin_sessions SET expires_at = created_at$$);
+SELECT pg_temp.must_fail('session of a login name', '23514', $$UPDATE admin_sessions SET github_id = 'octocat'$$);
+SELECT pg_temp.must_fail('audit entry without a target', '23514',
+  $$INSERT INTO admin_audit_log (github_id, action, target) VALUES ('1', 'x', ' ')$$);
+
 -- ---------- plate character and card images ----------
 
 UPDATE card_prints SET plate_glyph = '闢';

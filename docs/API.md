@@ -41,7 +41,7 @@
 | 403 | `FORBIDDEN` | 已登入但沒有權限 |
 | 404 | `CARD_NOT_FOUND`、`NOT_FOUND` | 沒有這張卡；沒有這個端點或項目 |
 | 409 | `DUPLICATE_LISTING`、`ALREADY_RESOLVED` | 同平台同商品編號已存在；待審項目已處理過 |
-| 413 | `FILE_TOO_LARGE` | CSV 超過上限（上限待定） |
+| 413 | `FILE_TOO_LARGE` | CSV 超過 5 MB |
 | 422 | `VALIDATION_FAILED` | 欄位內容不合法，`details` 列出每一項 |
 | 429 | `TOO_MANY_REQUESTS` | 登入嘗試過於頻繁 |
 | 500 | `INTERNAL` | 不外洩細節 |
@@ -159,7 +159,7 @@
   - 只有 `company`：該公司有成交。
   - 都沒有：也包含沒有成交的卡。
   - 有 `min` 或 `max`：上述之外，任一**欄位**的 `latest` 落在範圍內。沒選分數時以預設欄位判斷（提案，`DESIGN.md` 未定義）。
-- 排序。沒有值的排最後，同值依卡號、稀有度（浮雕先）、id：
+- 排序。沒有值的排最後，同值時從未成交的卡排在後面，再依卡號、稀有度（浮雕先）、id：
   - `recent`：欄位中最新的成交日，新到舊。
   - `price-desc`、`price-asc`：第一個欄位的 `latest`。
   - `count`：列上的 `count180`，多到少。
@@ -312,9 +312,9 @@
 ```
 - `totalRows` 等於後四項相加。`dryRun` 時 `id` 為 `null`。
 - 每一列的去向：有完整卡片欄位就直接對目錄；只有標題就交給 `parseTitle`。`accepted` 寫入成交；`needs_review` 與 `rejected` 進待審清單；格式錯誤只列在 `rowErrors`。
-- 商品編號已存在（檔案內或資料庫內）為 `DUPLICATE_LISTING`；有卡片欄位但目錄沒有這張卡為 `UNKNOWN_CARD`。
+- 商品編號已存在（檔案內、成交紀錄或待處理的待審項目）為 `DUPLICATE_LISTING`；有卡片欄位但目錄沒有這張卡為 `UNKNOWN_CARD`。
 - 檔案本身不能讀（空檔、缺欄位、表頭錯誤）：422，`details` 為 `{ "line", "code", "column" }`，什麼都不寫入。
-- 一次匯入在同一個交易內完成。
+- 一次匯入在同一個交易內完成。停用的平台視為 `UNKNOWN_PLATFORM`。
 
 ### `GET /admin/imports?isDemo=&limit=&cursor=`、`GET /admin/imports/{id}`
 清單新到舊，回 `{ "items", "nextCursor" }`，不含 `rowErrors`；單筆與上面的回應相同。
