@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import type { CardSummary, SuggestionData } from '~/types/api'
+
+const props = defineProps<{ id: string, label?: string, describedby?: string, invalid?: boolean }>()
+const emit = defineEmits<{ pick: [card: CardSummary] }>()
+const request = useApiClient()
+
+const keyword = ref('')
+const found = shallowRef<SuggestionData | null>(null)
+const failed = ref(false)
+const open = ref(false)
+const active = ref(-1)
+const listId = `${props.id}-list`
+const composing = ref(false)
+let timer: ReturnType<typeof setTimeout> | undefined
+let latest = 0
+
+const items = computed(() => found.value?.items ?? [])
+// Two rarities under one number are easy to mix up, so say it before the choice is made.
+const twins = computed(() => new Set(items.value.map((i) => i.card.cardNumber)).size < items.value.length)
+const status = computed(() => {
+  if (!open.value) return ''
+  if (failed.value) return '搜尋失敗，再打一個字重試'
+  if (!found.value) return ''
+  if (items.value.length === 0) return '沒有找到。英數要打兩個字以上，也可以打卡號或日文名'
+  const more = found.value.total - items.value.length
+  return `${found.value.total} 張${more > 0 ? `，只列前 ${items.value.length} 張，再多打幾個字` : ''}${twins.value ? '。有同卡號的浮雕與雷射，看清楚右邊再選' : ''}`
+})
+
+function schedule() {
+  clearTimeout(timer)
+  latest++
+  if (composing.value) return
+  timer = setTimeout(search, 200)
+}
+async function search() {
+  const mine = ++latest
+  const q = keyword.value.trim()
+  if (!q) {
+    found.value = null
+    open.value = false
+    return
+  }
+  const answer = await request<SuggestionData>(`/search/suggestions?q=${encodeURIComponent(q)}`)
+  if (mine !== latest) return
+  failed.value = !answer.ok
+  found.value = answer.ok ? answer.data : null
+  active.value = -1
+  open.value = true
+}
+function pick(card: CardSummary) {
+  latest++
+  clearTimeout(timer)
+  keyword.value = ''
+  found.value = null
+  open.value = false
+  emit('pick', card)
+}
+function onKey(event: KeyboardEvent) {
+  if (event.isComposing || composing.value) return
+  const count = items.value.length
+  if (event.key === 'Enter') {
+    // Never submits the form around it. A single result needs no arrow key.
+    event.preventDefault()
+    const at = active.value >= 0 ? active.value : count === 1 ? 0 : -1
+    if (open.value && items.value[at]) pick(items.value[at].card)
+  }
+  else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && count > 0) {
+    event.preventDefault()
+    if (!open.value) open.value = true
+    active.value = event.key === 'ArrowDown' ? (active.value + 1) % count : (active.value <= 0 ? count : active.value) - 1
+  }
+  else if (event.key === 'Escape' && open.value) {
+    event.preventDefault()
+    open.value = false
+  }
+}
+onBeforeUnmount(() => clearTimeout(timer))
+</script>
+
+<template>
+  <div class="ad-pick">
+    <input
+      :id="id"
+      v-model="keyword"
+      class="ad-i"
+      type="text"
+      role="combobox"
+      autocomplete="off"
+      :spellcheck="false"
+      maxlength="100"
+      :placeholder="`${label ? `${label}：` : ''}卡名、卡號或俗稱`"
+      aria-autocomplete="list"
+      :aria-label="label"
+      :aria-expanded="open && items.length > 0"
+      :aria-controls="listId"
+      :aria-activedescendant="active >= 0 ? `${listId}-${active}` : undefined"
+      :aria-describedby="describedby"
+      :aria-invalid="invalid || undefined"
+      @input="schedule"
+      @compositionstart="composing = true"
+      @compositionend="composing = false; schedule()"
+      @keydown="onKey"
+      @focus="open = found !== null"
+      @blur="open = false"
+    >
+    <div v-show="open" class="ad-pop">
+      <p class="sub" role="status">{{ status }}</p>
+      <ul :id="listId" role="listbox" aria-label="搜尋結果">
+        <li
+          v-for="(item, i) in items"
+          :id="`${listId}-${i}`"
+          :key="item.card.id"
+          role="option"
+          :aria-selected="i === active"
+          :class="{ on: i === active }"
+          @mousedown.prevent
+          @click="pick(item.card)"
+          @mousemove="active = i"
+        >
+          <AdminCard :card="item.card" />
+        </li>
+      </ul>
+    </div>
+  </div>
+</template>

@@ -94,7 +94,26 @@
     "pageOf": "Page {current} of {total}",
     "prevPage": "Previous page",
     "nextPage": "Next page",
-    "pageNumber": "Page {current}"
+    "pageNumber": "Page {current}",
+    "andBelow": "{grade} and below",
+    "to": "to",
+    "priceAny": "Any",
+    "priceMinTag": "{price} or more",
+    "priceMaxTag": "{price} or less",
+    "priceRangeTag": "{min} to {max}",
+    "priceOrderError": "The minimum cannot be higher than the maximum.",
+    "priceValueError": "Enter a whole number of yen.",
+    "removeFilter": "Remove filter: {name}",
+    "appliedFilters": "Applied filters",
+    "closeFilter": "Close filters",
+    "applyUnknown": "Show results",
+    "sortLabel": "Sort",
+    "cardColumn": "Card",
+    "countHeaderDays": "Last {days} days",
+    "countHeader": "Sales",
+    "recentCount": "{count} sale in the last {days} days | {count} sales in the last {days} days",
+    "tableLabel": "Card price table",
+    "pagination": "Pages"
   },
   "detail": {
     "backToList": "Back to card list",
@@ -120,7 +139,7 @@
     "compareNote": "Lists only grades from the other company that sold in this period. Compare one at a time.",
     "chartTitle": "{grade} trend",
     "chartNote": "Dots are individual sales. The line is the monthly median.",
-    "chartAxisNote": "The vertical axis does not start at 0. Outliers are marked at the top edge.",
+    "chartAxisNote": "The vertical axis does not start at 0. Outliers are marked at the top or bottom edge.",
     "recordsTitle": "{grade} sales records",
     "recordsCount": "{count} sale, newest first | {count} sales, newest first",
     "showMore": "Show {count} more | Show {count} more",
@@ -132,7 +151,23 @@
     "colLink": "Original link",
     "viewOriginal": "View original page",
     "recordKept": "Records are kept even when the original link no longer works.",
-    "outlierNote": "Outliers are included in the median. An average excluding outliers is shown separately."
+    "outlierNote": "Outliers are included in the median. An average excluding outliers is shown separately.",
+    "periodRecent": "Last {days} days",
+    "periodAll": "All time",
+    "periodGroup": "Period",
+    "siblingGroup": "Rarities of this card number",
+    "prevNotEnough": "Under 3 sales before",
+    "lastTime": "Last {date} {price}",
+    "changeVs": "vs previous {days} days",
+    "chartLabel": "Sale price history of {grades}, {range}",
+    "chartKeys": "Price chart. Use the left and right arrow keys to step through sales",
+    "chartNotePoints": "Each dot is one sale.",
+    "chartNoteQuarter": "Each dot is one sale; the line is the quarterly median.",
+    "chartOutlier": "Outlier {price}",
+    "approxHeader": {
+      "twd": "Approx. TWD",
+      "usd": "Approx. USD"
+    }
   },
   "search": {
     "placeholder": "Search by name, card number, or nickname",
@@ -146,7 +181,8 @@
     "noResultsBody": "Try again with only the card name or card number. You can choose the grade in the list.",
     "tryNameOnly": "Search card name \"{name}\" only",
     "scopeNote": "Currently covers Japanese Ultimate Rare and Ghost Rare cards from Series 2 to 7.",
-    "browseAll": "Browse all cards"
+    "browseAll": "Browse all cards",
+    "suggestionCount": "{count} suggestion | {count} suggestions"
   },
   "states": {
     "noSales": "No sales records yet",
@@ -189,6 +225,7 @@
     "rateNoteOne": "Exchange rate: ¥1 ≈ {symbol}{rate}, updated {date}."
   },
   "meta": {
-    "description": "Look up sale prices of PSA and ARS graded Japanese Ultimate Rare and Ghost Rare cards from Series 2 to 7."
+    "description": "Look up sale prices of PSA and ARS graded Japanese Ultimate Rare and Ghost Rare cards from Series 2 to 7.",
+    "cardDescription": "Sold prices, price history and sales records of PSA and ARS graded {name} ({number}, {rarity})."
   }
 }

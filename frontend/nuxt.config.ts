@@ -13,11 +13,9 @@ export default defineNuxtConfig({
   alias: { '#core': core },
   vite: { server: { fs: { allow: [path('.'), core, path('../docs/design')] } } },
   typescript: { strict: true },
+  // The CJK fonts are loaded by plugins/fonts.client.ts.
   css: [
     '@fontsource-variable/libre-franklin/wght.css',
-    '@fontsource-variable/noto-sans-tc/wght.css',
-    '@fontsource-variable/noto-sans-jp/wght.css',
-    '@fontsource/noto-serif-tc/900.css',
     path('../docs/design/tokens.css'),
     '~/assets/css/app.css',
   ],

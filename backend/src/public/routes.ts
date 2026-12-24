@@ -207,7 +207,7 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
             saleId: s.id,
             soldOn: s.soldOn,
             priceJpy: s.priceJpy,
-            platformId: s.platform,
+            platform: { id: s.platform, name: s.platformName },
             outlier: marks.get(s.id) ?? null,
           })),
           line: lines[i]!,

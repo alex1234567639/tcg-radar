@@ -246,7 +246,7 @@ describe('public endpoints', { skip: !TEST_DATABASE_URL }, () => {
     assert.deepEqual(data.series.map((s: any) => [s.grade, s.points.length]), [['PSA-10', 9], ['ARS-10plus', 1]]);
     const dates = data.series[0].points.map((p: any) => p.soldOn);
     assert.deepEqual(dates, dates.toSorted());
-    assert.equal(data.series[0].points.at(-1).platformId, 'demo_market');
+    assert.equal(data.series[0].points.at(-1).platform.id, 'demo_market');
     assert.equal((await get(`/cards/${card.a}/chart?grade=PSA-10&period=7`)).data.lineUnit, null);
   });
 

@@ -154,7 +154,7 @@ export interface CardSalesData {
 // GET /cards/{id}/chart
 export interface ChartSeries {
   grade: GradeToken
-  points: { saleId: string, soldOn: TokyoDate, priceJpy: number, platformId: string, outlier: Outlier }[]
+  points: { saleId: string, soldOn: TokyoDate, priceJpy: number, platform: { id: string, name: string }, outlier: Outlier }[]
   line: { on: TokyoDate, medianJpy: number }[]
 }
 

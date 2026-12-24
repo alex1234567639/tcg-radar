@@ -94,7 +94,26 @@
     "pageOf": "{current} / {total}ページ",
     "prevPage": "前のページ",
     "nextPage": "次のページ",
-    "pageNumber": "{current}ページ"
+    "pageNumber": "{current}ページ",
+    "andBelow": "{grade}以下",
+    "to": "～",
+    "priceAny": "指定なし",
+    "priceMinTag": "{price}以上",
+    "priceMaxTag": "{price}以下",
+    "priceRangeTag": "{min}～{max}",
+    "priceOrderError": "下限は上限以下にしてください。",
+    "priceValueError": "円の整数を入力してください。",
+    "removeFilter": "絞り込みを解除：{name}",
+    "appliedFilters": "適用中の絞り込み",
+    "closeFilter": "絞り込みを閉じる",
+    "applyUnknown": "結果を見る",
+    "sortLabel": "並び替え",
+    "cardColumn": "カード",
+    "countHeaderDays": "直近{days}日",
+    "countHeader": "取引件数",
+    "recentCount": "直近{days}日 {count}件",
+    "tableLabel": "カード価格表",
+    "pagination": "ページ送り"
   },
   "detail": {
     "backToList": "カード一覧に戻る",
@@ -120,7 +139,7 @@
     "compareNote": "もう一方の鑑定会社で、この期間に取引があったグレードのみ表示します。比較は一度に1つです。",
     "chartTitle": "{grade} の推移",
     "chartNote": "点は1件ごとの取引、線は月ごとの中央値です。",
-    "chartAxisNote": "縦軸は0から始まっていません。外れ値は上端に示します。",
+    "chartAxisNote": "縦軸は0から始まっていません。外れ値は上端か下端に示します。",
     "recordsTitle": "{grade} の取引記録",
     "recordsCount": "{count}件、新しい順",
     "showMore": "さらに{count}件表示",
@@ -132,7 +151,23 @@
     "colLink": "元のリンク",
     "viewOriginal": "元のページを見る",
     "recordKept": "元のリンクが無効になっても、記録は残しています。",
-    "outlierNote": "外れ値も中央値の計算には含め、別に外れ値を除いた平均も表示します。"
+    "outlierNote": "外れ値も中央値の計算には含め、別に外れ値を除いた平均も表示します。",
+    "periodRecent": "直近 {days} 日",
+    "periodAll": "全期間",
+    "periodGroup": "集計期間",
+    "siblingGroup": "同じ型番のレアリティ",
+    "prevNotEnough": "前期は 3 件未満",
+    "lastTime": "前回 {date} {price}",
+    "changeVs": "前の {days} 日との比較",
+    "chartLabel": "{grades}の{range}の成交価格の推移",
+    "chartKeys": "価格推移グラフ。左右キーで 1 件ずつ確認できます",
+    "chartNotePoints": "点は各取引です。",
+    "chartNoteQuarter": "点は各取引、線は四半期ごとの中央値です。",
+    "chartOutlier": "外れ値 {price}",
+    "approxHeader": {
+      "twd": "約（台湾ドル）",
+      "usd": "約（米ドル）"
+    }
   },
   "search": {
     "placeholder": "カード名・カード番号・通称で検索",
@@ -146,7 +181,8 @@
     "noResultsBody": "カード名またはカード番号だけで検索し直してください。グレードは一覧で絞り込めます。",
     "tryNameOnly": "カード名「{name}」だけで検索",
     "scopeNote": "現在の収録範囲は、日本語版の第2期から第7期までのレリーフとホログラフィックレアです。",
-    "browseAll": "すべてのカードを見る"
+    "browseAll": "すべてのカードを見る",
+    "suggestionCount": "候補{count}件"
   },
   "states": {
     "noSales": "取引記録はありません",
@@ -189,6 +225,7 @@
     "rateNoteOne": "為替レート：¥1 ≈ {symbol}{rate}、{date}更新。"
   },
   "meta": {
-    "description": "日本語版第2期から第7期のレリーフとホログラフィックレアの鑑定カード（PSA・ARS）の取引価格を検索できます。"
+    "description": "日本語版第2期から第7期のレリーフとホログラフィックレアの鑑定カード（PSA・ARS）の取引価格を検索できます。",
+    "cardDescription": "{name}（{number}、{rarity}）の PSA・ARS 鑑定品の成約価格、推移、取引履歴。"
   }
 }

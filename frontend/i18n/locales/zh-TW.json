@@ -94,7 +94,26 @@
     "pageOf": "第 {current} / {total} 頁",
     "prevPage": "上一頁",
     "nextPage": "下一頁",
-    "pageNumber": "第 {current} 頁"
+    "pageNumber": "第 {current} 頁",
+    "andBelow": "{grade} 以下",
+    "to": "到",
+    "priceAny": "不限",
+    "priceMinTag": "{price} 以上",
+    "priceMaxTag": "{price} 以下",
+    "priceRangeTag": "{min} 到 {max}",
+    "priceOrderError": "下限不能大於上限。",
+    "priceValueError": "請輸入日圓整數。",
+    "removeFilter": "移除篩選：{name}",
+    "appliedFilters": "已套用的篩選",
+    "closeFilter": "關閉篩選",
+    "applyUnknown": "看結果",
+    "sortLabel": "排序",
+    "cardColumn": "卡片",
+    "countHeaderDays": "近 {days} 天",
+    "countHeader": "筆數",
+    "recentCount": "近 {days} 天 {count} 筆",
+    "tableLabel": "卡片價格表",
+    "pagination": "分頁"
   },
   "detail": {
     "backToList": "回卡片列表",
@@ -120,7 +139,7 @@
     "compareNote": "只列另一家公司在這段期間有成交的分數，一次比較一個。",
     "chartTitle": "{grade} 走勢",
     "chartNote": "點是每筆成交，線是每月中位數。",
-    "chartAxisNote": "縱軸不從 0 開始，異常價標在上緣。",
+    "chartAxisNote": "縱軸不從 0 開始，異常價標在上緣或下緣。",
     "recordsTitle": "{grade} 成交紀錄",
     "recordsCount": "{count} 筆，新到舊",
     "showMore": "再顯示 {count} 筆",
@@ -132,7 +151,23 @@
     "colLink": "原始連結",
     "viewOriginal": "看原始頁面",
     "recordKept": "原連結失效時紀錄仍保留。",
-    "outlierNote": "異常價照樣計入中位數，另外提供排除後的平均。"
+    "outlierNote": "異常價照樣計入中位數，另外提供排除後的平均。",
+    "periodRecent": "近 {days} 天",
+    "periodAll": "全部期間",
+    "periodGroup": "統計期間",
+    "siblingGroup": "同卡號的稀有度",
+    "prevNotEnough": "前期不足 3 筆",
+    "lastTime": "上次 {date} {price}",
+    "changeVs": "對比前 {days} 天",
+    "chartLabel": "{grades} {range}成交價走勢",
+    "chartKeys": "走勢圖，用左右鍵逐筆查看",
+    "chartNotePoints": "點是每筆成交。",
+    "chartNoteQuarter": "點是每筆成交，線是每季中位數。",
+    "chartOutlier": "異常價 {price}",
+    "approxHeader": {
+      "twd": "約新台幣",
+      "usd": "約美元"
+    }
   },
   "search": {
     "placeholder": "搜尋卡名、卡號或俗稱",
@@ -146,7 +181,8 @@
     "noResultsBody": "只輸入卡名或卡號再試一次，分數可以到列表裡選。",
     "tryNameOnly": "只搜卡名「{name}」",
     "scopeNote": "目前收錄日文版第 2 至 7 期的浮雕與雷射。",
-    "browseAll": "瀏覽全部卡片"
+    "browseAll": "瀏覽全部卡片",
+    "suggestionCount": "{count} 個建議"
   },
   "states": {
     "noSales": "尚無成交紀錄",
@@ -189,6 +225,7 @@
     "rateNoteOne": "匯率：¥1 ≈ {symbol}{rate}，{date} 更新。"
   },
   "meta": {
-    "description": "查詢日文版第 2 至 7 期浮雕與雷射鑑定卡（PSA、ARS）的成交價。"
+    "description": "查詢日文版第 2 至 7 期浮雕與雷射鑑定卡（PSA、ARS）的成交價。",
+    "cardDescription": "{name}（{number}，{rarity}）的 PSA、ARS 鑑定卡成交價、走勢與成交紀錄。"
   }
 }

@@ -209,7 +209,7 @@
   "from": "2026-06-29", "to": "2026-12-25", "lineUnit": "month",
   "series": [{
     "grade": "PSA-10",
-    "points": [{ "saleId": "981", "soldOn": "2026-12-23", "priceJpy": 198000, "platformId": "demo_market", "outlier": null }],
+    "points": [{ "saleId": "981", "soldOn": "2026-12-23", "priceJpy": 198000, "platform": { "id": "demo_market", "name": "Demo" }, "outlier": null }],
     "line": [{ "on": "2026-12-13", "medianJpy": 190000 }]
   }]
 }
