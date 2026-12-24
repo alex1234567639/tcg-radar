@@ -8,3 +8,13 @@ const ARS: ReadonlySet<string> = new Set(['1', '2', '3', '4', '5', '6', '7', '8'
 export function isValidGrade(company: GradingCompany, grade: Grade): boolean {
   return (company === 'PSA' ? PSA : ARS).has(grade);
 }
+
+/** Highest first; ARS 10+ is above 10. */
+export function compareGradesDesc(a: Grade, b: Grade): number {
+  return Number.parseFloat(b) - Number.parseFloat(a) || Number(b.endsWith('+')) - Number(a.endsWith('+'));
+}
+
+/** Every valid grade of the company, highest first. */
+export function allGrades(company: GradingCompany): Grade[] {
+  return [...(company === 'PSA' ? PSA : ARS)].sort(compareGradesDesc);
+}

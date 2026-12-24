@@ -22,6 +22,10 @@ export function addDays(date: TokyoDate, days: number): TokyoDate {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+export function daysBetween(from: TokyoDate, to: TokyoDate): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
 export function isTokyoDate(value: string): boolean {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return m !== null && makeDate(Number(m[1]), Number(m[2]), Number(m[3])) === value;

@@ -35,6 +35,8 @@ CREATE TABLE card_prints (
   rarity          text NOT NULL,
   -- Whether the number also exists in a rarity not recorded here; see parse-title.ts.
   other_rarities  text NOT NULL DEFAULT 'unknown' CHECK (other_rarities IN ('none', 'exist', 'unknown')),
+  -- The character on the rarity plate. Null means the first character of the zh-TW name.
+  plate_glyph     text CHECK (char_length(plate_glyph) = 1 AND plate_glyph !~ '[[:space:]\u3000]'),
   created_at      timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (set_id, game) REFERENCES sets (id, game),
   UNIQUE (game, card_number, rarity),
@@ -64,6 +66,43 @@ CREATE TABLE card_aliases (
   UNIQUE (card_print_id, alias_normalized)
 );
 CREATE INDEX card_aliases_search_idx ON card_aliases (alias_normalized text_pattern_ops);
+
+-- One picture per print, supplied by the site owner and never fetched automatically.
+-- Public pages must read public_card_images below, not this table.
+CREATE TABLE card_images (
+  card_print_id     bigint PRIMARY KEY REFERENCES card_prints (id) ON DELETE CASCADE,
+  -- Path inside our own storage, not a URL.
+  storage_key       text NOT NULL CHECK (
+    storage_key ~ '^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'
+  ),
+  source            text NOT NULL CHECK (btrim(source) <> ''),
+  source_url        text CHECK (source_url ~* '^https?://[^[:space:]/]+[^[:space:]]*$'),
+  permission_status text NOT NULL DEFAULT 'unknown' CHECK (permission_status IN ('unknown', 'confirmed', 'denied')),
+  note              text,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now()
+);
+
+-- Permission belongs to one picture. Replacing the file or its source needs a new confirmation,
+-- given in a separate UPDATE.
+CREATE FUNCTION card_images_reset_permission() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.permission_status := 'unknown';
+  RETURN NEW;
+END $$;
+CREATE TRIGGER card_images_reset_permission BEFORE UPDATE ON card_images
+  FOR EACH ROW WHEN (
+    (OLD.card_print_id, OLD.storage_key, OLD.source, OLD.source_url)
+      IS DISTINCT FROM (NEW.card_print_id, NEW.storage_key, NEW.source, NEW.source_url)
+  )
+  EXECUTE FUNCTION card_images_reset_permission();
+
+-- The only pictures that may be shown. Give the public API's role SELECT on this view and
+-- nothing on card_images.
+CREATE VIEW public_card_images WITH (security_barrier) AS
+  SELECT card_print_id, storage_key, source, source_url
+  FROM card_images
+  WHERE permission_status = 'confirmed';
 
 CREATE TABLE platforms (
   id           text PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]*$'),

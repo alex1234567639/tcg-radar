@@ -83,4 +83,63 @@ SELECT pg_temp.must_fail('zero exchange rate', '23514',
 SELECT pg_temp.must_fail('unsupported currency', '23514',
   $$INSERT INTO exchange_rates VALUES ('EUR', '2026-01-05', 1, 'demo')$$);
 
+-- ---------- plate character and card images ----------
+
+UPDATE card_prints SET plate_glyph = '闢';
+UPDATE card_prints SET plate_glyph = '𠮷'; -- one character outside the basic plane
+UPDATE card_prints SET plate_glyph = NULL;
+SELECT pg_temp.must_fail('two plate characters', '23514', $$UPDATE card_prints SET plate_glyph = '開闢'$$);
+SELECT pg_temp.must_fail('empty plate character', '23514', $$UPDATE card_prints SET plate_glyph = ''$$);
+SELECT pg_temp.must_fail('blank plate character', '23514', $$UPDATE card_prints SET plate_glyph = '　'$$);
+
+CREATE FUNCTION pg_temp.expect(label text, expected bigint, actual bigint) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF actual IS DISTINCT FROM expected THEN
+    RAISE EXCEPTION 'FAILED %: expected %, got %', label, expected, actual;
+  END IF;
+  RAISE NOTICE 'ok %', label;
+END $$;
+
+INSERT INTO card_images (card_print_id, storage_key, source, source_url)
+  SELECT id, 'cards/sm-51.webp', 'demo', 'https://example.com/a' FROM card_prints;
+SELECT pg_temp.expect('a new image is not public', 0, (SELECT count(*) FROM public_card_images));
+UPDATE card_images SET permission_status = 'denied';
+SELECT pg_temp.expect('a denied image is not public', 0, (SELECT count(*) FROM public_card_images));
+UPDATE card_images SET permission_status = 'confirmed', note = 'demo';
+SELECT pg_temp.expect('a confirmed image is public', 1, (SELECT count(*) FROM public_card_images));
+UPDATE card_images SET note = 'demo 2';
+SELECT pg_temp.expect('a new note keeps the permission', 1, (SELECT count(*) FROM public_card_images));
+UPDATE card_images SET storage_key = 'cards/other.webp', permission_status = 'confirmed';
+SELECT pg_temp.expect('a replaced image needs a new confirmation', 0, (SELECT count(*) FROM public_card_images));
+
+SELECT pg_temp.must_fail('second image of a print', '23505',
+  $$INSERT INTO card_images (card_print_id, storage_key, source) SELECT id, 'b.webp', 'demo' FROM card_prints$$);
+SELECT pg_temp.must_fail('unknown permission status', '23514', $$UPDATE card_images SET permission_status = 'maybe'$$);
+SELECT pg_temp.must_fail('image without a source', '23514', $$UPDATE card_images SET source = ' '$$);
+SELECT pg_temp.must_fail('image stored as a URL', '23514', $$UPDATE card_images SET storage_key = 'https://example.com/a.webp'$$);
+SELECT pg_temp.must_fail('storage key leaving its folder', '23514', $$UPDATE card_images SET storage_key = '../a.webp'$$);
+SELECT pg_temp.must_fail('javascript source url', '23514', $$UPDATE card_images SET source_url = 'javascript:alert(1)'$$);
+
+-- A role that was given only the view cannot reach unconfirmed images. Needs CREATEROLE; rolled back.
+CREATE ROLE tcg_radar_check_public;
+GRANT SELECT ON public_card_images TO tcg_radar_check_public;
+UPDATE card_images SET permission_status = 'confirmed';
+DO $$
+DECLARE visible bigint; refused boolean := false;
+BEGIN
+  SET LOCAL ROLE tcg_radar_check_public;
+  SELECT count(*) INTO visible FROM public_card_images;
+  BEGIN
+    PERFORM 1 FROM card_images;
+  EXCEPTION WHEN insufficient_privilege THEN
+    refused := true;
+  END;
+  RESET ROLE;
+  IF visible <> 1 OR NOT refused THEN
+    RAISE EXCEPTION 'FAILED public role: visible %, refused %', visible, refused;
+  END IF;
+  RAISE NOTICE 'ok public role reads the view only';
+END $$;
+
 ROLLBACK;

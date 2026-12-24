@@ -1,4 +1,6 @@
+import { assertSingleDataset } from './dataset.ts';
 import { addDays, isTokyoDate, toTokyoDate } from './dates.ts';
+import { compareIds } from './ids.ts';
 import type { GradeStats, MedianChange, Sale, StatsGroup, StatsPeriod, TokyoDate } from './types.ts';
 
 export const LOW_SAMPLE_BELOW = 3;
@@ -64,7 +66,7 @@ function pickLatest(sales: readonly Sale[]): Sale | null {
   let latest: Sale | null = null;
   for (const s of sales) {
     // Only the day is known, so ties are broken by id to keep the result stable.
-    if (!latest || s.soldOn > latest.soldOn || (s.soldOn === latest.soldOn && s.id > latest.id)) latest = s;
+    if (!latest || s.soldOn > latest.soldOn || (s.soldOn === latest.soldOn && compareIds(s.id, latest.id) > 0)) latest = s;
   }
   return latest;
 }
@@ -130,13 +132,18 @@ function summarize(deduped: readonly Sale[], group: StatsGroup, { now, period }:
   };
 }
 
-/** Statistics for one card, company and grade. Other sales in the input are ignored, never mixed in. */
+/**
+ * Statistics for one card, company and grade. Other sales in the input are ignored, never mixed in.
+ * Throws MixedDatasetError if the input holds both demo and real sales.
+ */
 export function computeGradeStats(sales: readonly Sale[], group: StatsGroup, options: StatsOptions): GradeStats {
+  assertSingleDataset(sales);
   return summarize(dedupeSales(sales), group, options);
 }
 
-/** One result for each card, company and grade that appears in the input. */
+/** One result for each card, company and grade that appears in the input. Throws MixedDatasetError likewise. */
 export function computeAllGradeStats(sales: readonly Sale[], options: StatsOptions): GradeStats[] {
+  assertSingleDataset(sales);
   const groups = new Map<string, Sale[]>();
   for (const sale of dedupeSales(sales)) {
     const key = JSON.stringify([sale.cardPrintId, sale.gradingCompany, sale.grade]);
