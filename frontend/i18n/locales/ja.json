@@ -35,7 +35,10 @@
     "openMenu": "メニューを開く",
     "closeMenu": "メニューを閉じる",
     "openSearch": "検索を開く",
-    "mobileFilter": "絞り込み"
+    "mobileFilter": "絞り込み",
+    "main": "メインメニュー",
+    "language": "言語",
+    "displayCurrency": "換算表示"
   },
   "home": {
     "heroTitle": "この鑑定カード、最近いくらで売れた？",
@@ -53,7 +56,10 @@
     "moversFootnote": "取引件数が3件未満のグレードは含みません。",
     "mostTraded": "取引が多い",
     "mostTradedNote": "直近{days}日、全グレード合計の取引件数",
-    "salesCount": "{count}件"
+    "salesCount": "{count}件",
+    "seriesNav": "期から探す",
+    "noMovers": "表示できるグレードはまだありません",
+    "searchPlaceholderShort": "カード名・番号・通称"
   },
   "list": {
     "title": "カード一覧",
@@ -166,13 +172,23 @@
     "listEmpty": "条件に合うカードはありません",
     "notFoundTitle": "このカードのページは見つかりません",
     "notFoundNote": "URLが正しくないか、このカードが収録範囲外の可能性があります。現在の収録範囲は、日本語版の第2期から第7期までのレリーフとホログラフィックレアです。",
-    "searchCard": "カードを検索"
+    "searchCard": "カードを検索",
+    "dataErrorTitle": "データを読み込めませんでした",
+    "pageNotFoundTitle": "ページが見つかりません",
+    "pageNotFoundNote": "URLが正しくないか、ページが削除された可能性があります。",
+    "serverErrorTitle": "ページを読み込めませんでした"
   },
   "footer": {
     "priceNote": "価格は日本円の取引価格が基準です。新台湾ドル・米ドルは概算の換算値です。",
     "rateNote": "為替レート：¥1 ≈ NT${twdRate} ≈ US${usdRate}、{date}更新。",
     "rateSource": "Rates By Exchange Rate API",
     "rateStale": "最新の為替レートを取得できなかったため、{date}のレートを使用しています。",
-    "disclaimer": "TCG Radarは、発行元、鑑定会社、オークションサイトなどのいずれとも提携関係にありません。"
+    "disclaimer": "TCG Radarは、発行元、鑑定会社、オークションサイトなどのいずれとも提携関係にありません。",
+    "demoRateNote": "サンプル為替レート：¥1 ≈ NT${twdRate} ≈ US${usdRate}。",
+    "demoRateNoteOne": "サンプル為替レート：¥1 ≈ {symbol}{rate}。",
+    "rateNoteOne": "為替レート：¥1 ≈ {symbol}{rate}、{date}更新。"
+  },
+  "meta": {
+    "description": "日本語版第2期から第7期のレリーフとホログラフィックレアの鑑定カード（PSA・ARS）の取引価格を検索できます。"
   }
 }

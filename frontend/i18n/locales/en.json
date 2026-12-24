@@ -35,7 +35,10 @@
     "openMenu": "Open menu",
     "closeMenu": "Close menu",
     "openSearch": "Open search",
-    "mobileFilter": "Filter"
+    "mobileFilter": "Filter",
+    "main": "Main menu",
+    "language": "Language",
+    "displayCurrency": "Converted currency"
   },
   "home": {
     "heroTitle": "What did this graded card last sell for?",
@@ -53,7 +56,10 @@
     "moversFootnote": "Grades with fewer than 3 sales are not listed.",
     "mostTraded": "Most traded",
     "mostTradedNote": "Sales count for the last {days} days, all grades combined",
-    "salesCount": "{count} sale | {count} sales"
+    "salesCount": "{count} sale | {count} sales",
+    "seriesNav": "Browse by series",
+    "noMovers": "No grades to list yet",
+    "searchPlaceholderShort": "Name, number…"
   },
   "list": {
     "title": "Card list",
@@ -166,13 +172,23 @@
     "listEmpty": "No cards match these conditions",
     "notFoundTitle": "No page for this card",
     "notFoundNote": "The address may be wrong, or this card is outside the current coverage. Currently covers Japanese Ultimate Rare and Ghost Rare cards from Series 2 to 7.",
-    "searchCard": "Search cards"
+    "searchCard": "Search cards",
+    "dataErrorTitle": "Could not load data",
+    "pageNotFoundTitle": "Page not found",
+    "pageNotFoundNote": "The address may be wrong, or the page has been removed.",
+    "serverErrorTitle": "Could not load this page"
   },
   "footer": {
     "priceNote": "Prices are based on Japanese yen sale prices. TWD and USD are approximate conversions.",
     "rateNote": "Exchange rate: ¥1 ≈ NT${twdRate} ≈ US${usdRate}, updated {date}.",
     "rateSource": "Rates By Exchange Rate API",
     "rateStale": "Could not fetch the latest exchange rate. Showing the rate from {date}.",
-    "disclaimer": "TCG Radar is not affiliated with the publisher, grading companies, or sales platforms."
+    "disclaimer": "TCG Radar is not affiliated with the publisher, grading companies, or sales platforms.",
+    "demoRateNote": "Sample exchange rate: ¥1 ≈ NT${twdRate} ≈ US${usdRate}.",
+    "demoRateNoteOne": "Sample exchange rate: ¥1 ≈ {symbol}{rate}.",
+    "rateNoteOne": "Exchange rate: ¥1 ≈ {symbol}{rate}, updated {date}."
+  },
+  "meta": {
+    "description": "Look up sale prices of PSA and ARS graded Japanese Ultimate Rare and Ghost Rare cards from Series 2 to 7."
   }
 }

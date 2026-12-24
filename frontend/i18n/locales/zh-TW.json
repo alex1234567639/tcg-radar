@@ -35,7 +35,10 @@
     "openMenu": "開啟選單",
     "closeMenu": "關閉選單",
     "openSearch": "開啟搜尋",
-    "mobileFilter": "篩選"
+    "mobileFilter": "篩選",
+    "main": "主選單",
+    "language": "語言",
+    "displayCurrency": "換算顯示"
   },
   "home": {
     "heroTitle": "這張鑑定卡，最近賣多少？",
@@ -53,7 +56,10 @@
     "moversFootnote": "成交少於 3 筆的分數不列入。",
     "mostTraded": "成交最多",
     "mostTradedNote": "近 {days} 天，所有分數合計筆數",
-    "salesCount": "{count} 筆"
+    "salesCount": "{count} 筆",
+    "seriesNav": "依期別瀏覽",
+    "noMovers": "目前沒有可列出的分數",
+    "searchPlaceholderShort": "卡名、卡號或俗稱"
   },
   "list": {
     "title": "卡片列表",
@@ -166,13 +172,23 @@
     "listEmpty": "沒有符合條件的卡片",
     "notFoundTitle": "沒有這張卡的頁面",
     "notFoundNote": "網址可能有誤，或這張卡不在收錄範圍內。目前收錄日文版第 2 至 7 期的浮雕與雷射。",
-    "searchCard": "搜尋卡片"
+    "searchCard": "搜尋卡片",
+    "dataErrorTitle": "資料讀取失敗",
+    "pageNotFoundTitle": "找不到這個頁面",
+    "pageNotFoundNote": "網址可能有誤，或頁面已經移除。",
+    "serverErrorTitle": "頁面讀取失敗"
   },
   "footer": {
     "priceNote": "價格以日圓成交價為準，新台幣與美元為約略換算。",
     "rateNote": "匯率：¥1 ≈ NT${twdRate} ≈ US${usdRate}，{date} 更新。",
     "rateSource": "Rates By Exchange Rate API",
     "rateStale": "無法取得最新匯率，目前沿用 {date} 的匯率。",
-    "disclaimer": "TCG Radar 與發行商、鑑定公司、拍賣平台沒有合作關係。"
+    "disclaimer": "TCG Radar 與發行商、鑑定公司、拍賣平台沒有合作關係。",
+    "demoRateNote": "示範匯率：¥1 ≈ NT${twdRate} ≈ US${usdRate}。",
+    "demoRateNoteOne": "示範匯率：¥1 ≈ {symbol}{rate}。",
+    "rateNoteOne": "匯率：¥1 ≈ {symbol}{rate}，{date} 更新。"
+  },
+  "meta": {
+    "description": "查詢日文版第 2 至 7 期浮雕與雷射鑑定卡（PSA、ARS）的成交價。"
   }
 }
