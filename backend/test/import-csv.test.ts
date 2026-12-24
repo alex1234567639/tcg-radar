@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { importSalesCsv, isHttpUrl, parseCsv, parseImportDate, parseImportPrice } from '../src/core/import-csv.ts';
+import {
+  importSalesCsv, isHttpUrl, MAX_ROW_ERRORS, parseCsv, parseImportDate, parseImportPrice,
+} from '../src/core/import-csv.ts';
 
 const options = { now: new Date('2026-03-31T03:00:00Z'), isDemo: true, knownPlatforms: ['demo_market'] };
 const HEAD = 'sold_on,price_jpy,platform,listing_id,url,title,card_number,rarity,grading_company,grade';
@@ -71,7 +73,7 @@ describe('importSalesCsv', () => {
     assert.deepEqual(codes('2026-02-30,abc,nowhere,1.23E+11,ftp://x,,,,,'), [
       '2:INVALID_DATE', '2:INVALID_PRICE', '2:UNKNOWN_PLATFORM', '2:INVALID_LISTING_ID', '2:INVALID_URL', '2:MISSING_CARD_INFO',
     ]);
-    assert.deepEqual(codes(',,,,,,,,,'), [...Array(5).fill('2:MISSING_VALUE'), '2:MISSING_CARD_INFO']);
+    assert.deepEqual(codes(',,,,,t,,,,'), Array(5).fill('2:MISSING_VALUE'));
   });
 
   it('checks the card columns', () => {
@@ -120,5 +122,33 @@ describe('importSalesCsv', () => {
   it('reads Chinese and Japanese headers', () => {
     const r = importSalesCsv('落札日,価格,プラットフォーム,商品ID,URL,タイトル\n2026年1月5日,1円,demo_market,a,https://example.com,t', options);
     assert.deepEqual([r.fileErrors, r.rows.length], [[], 1]);
+  });
+});
+
+describe('spreadsheet leftovers and large files', () => {
+  it('treats rows with only empty cells as blank lines', () => {
+    const r = run(good(), ',,,,,,,,,', ',,,,,', ' , \t,　', '"",""', good('a2'), ',,,,,,,,,');
+    assert.deepEqual([r.totalRows, r.rows.length, r.failedRowCount], [2, 2, 0]);
+    assert.deepEqual(r.rowErrors, []);
+    assert.deepEqual(r.blankLines, [3, 4, 5, 6, 8]);
+    const onlyBlank = importSalesCsv(',,,\n , \n', options);
+    assert.equal(onlyBlank.fileErrors[0]?.code, 'EMPTY_FILE');
+  });
+
+  it('keeps the first row errors only, but counts every failed row', () => {
+    const r = run(...Array.from({ length: MAX_ROW_ERRORS + 10 }, () => 'x'));
+    assert.equal(MAX_ROW_ERRORS, 1000);
+    assert.deepEqual([r.totalRows, r.failedRowCount], [1010, 1010]);
+    assert.equal(r.rowErrors.length, 1000);
+    assert.equal(r.rowErrors.at(-1)!.line, 1001);
+  });
+
+  it('shortens long values and caps what a broken header can report', () => {
+    const long = run(`2026-01-05,${'9'.repeat(5000)}x,demo_market,a1,https://example.com/1,t,,,,`);
+    assert.equal(long.rowErrors[0]!.value!.length, 200);
+    const header = importSalesCsv(`${'url,memo,'.repeat(5000)}url\n1\n2`, options);
+    assert.equal(header.fileErrors.length, MAX_ROW_ERRORS);
+    assert.equal(header.ignoredColumns.length, MAX_ROW_ERRORS);
+    assert.deepEqual([header.totalRows, header.failedRowCount], [2, 2]);
   });
 });

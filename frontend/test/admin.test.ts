@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { importSalesCsv } from '../../backend/src/core/import-csv.ts'
-import { checkSale, csvTemplate, formatTokyoTime, safeUrl, type SaleForm } from '../app/composables/useAdminForm.ts'
+import { checkSale, csvTemplate, formatTokyoTime, safeReturn, safeUrl, type SaleForm } from '../app/composables/useAdminForm.ts'
 import { CSV_COLUMNS, fieldErrorText, INPUT_ERROR_TEXT } from '../app/composables/useAdminText.ts'
 
 const TODAY = '2026-12-25'
@@ -36,6 +36,14 @@ test('bad values are caught before sending', () => {
 test('only plain http(s) addresses become links', () => {
   assert.equal(safeUrl('https://example.com/1'), 'https://example.com/1')
   for (const url of ['javascript:alert(1)', ' https://example.com', 'https://a:b@example.com', '//example.com']) assert.equal(safeUrl(url), null)
+})
+
+test('after signing in only a back-office address of this site is opened again', () => {
+  assert.equal(safeReturn('/admin/reviews?id=31'), '/admin/reviews?id=31')
+  assert.equal(safeReturn('/admin'), '/admin')
+  for (const path of [null, '', 'admin', '//evil.example/admin', '/\\evil.example', 'https://evil.example/admin', '/administrator', '/admin/../cards', '/admin/%2e%2e/cards', '/admin/login']) {
+    assert.equal(safeReturn(path), null, String(path))
+  }
 })
 
 test('times are shown in Tokyo, with the year when it differs', () => {

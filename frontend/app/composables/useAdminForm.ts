@@ -63,6 +63,17 @@ export function checkSale(form: SaleForm, today: string | null): { errors: Field
 /** Listing addresses come from outside: anything but plain http(s) is shown as text, never as a link. */
 export const safeUrl = (url: string): string | null => (isHttpUrl(url) ? url : null)
 
+/**
+ * Where to go after signing in. Only a back-office address of this site passes, so a value planted in
+ * storage cannot send the administrator elsewhere.
+ */
+export function safeReturn(path: string | null): string | null {
+  if (!path?.startsWith('/')) return null
+  const url = new URL(path, 'http://site.invalid')
+  if (url.origin !== 'http://site.invalid' || !/^\/admin(\/|$)/.test(url.pathname) || /^\/admin\/login\/?$/.test(url.pathname)) return null
+  return url.pathname + url.search
+}
+
 /** '12/25 12:00' in Tokyo, where every date of this site is counted. */
 export function formatTokyoTime(iso: string, today: string | null): string {
   const local = new Date(Date.parse(iso) + 9 * 3_600_000).toISOString()

@@ -24,10 +24,41 @@ const nav = computed(() => [
 
 watch(() => [session.value.status, isLogin.value] as const, async ([status, login]) => {
   if (import.meta.server) return
-  if (!login && (status === 'out' || status === 'unconfigured')) await navigateTo('/admin/login', { replace: true })
-  else if (login && status === 'in') await navigateTo('/admin', { replace: true })
-  else if (status === 'in') countPending()
+  if (!login && (status === 'out' || status === 'unconfigured')) {
+    remember(route.value.fullPath)
+    await navigateTo('/admin/login', { replace: true })
+  }
+  else if (status === 'in') {
+    // GitHub always comes back to /admin, so the address asked for first is picked up here.
+    const home = login || route.value.path.replace(/\/+$/, '') === '/admin'
+    const back = recall()
+    if (home && back && back !== '/admin') await navigateTo(back, { replace: true })
+    else if (login) await navigateTo('/admin', { replace: true })
+    else countPending()
+  }
 })
+
+// Kept for this tab only, and not for longer than a sign-in can take. Storage may be unavailable.
+const RETURN_KEY = 'tcg_admin_return'
+function remember(path: string) {
+  const back = safeReturn(path)
+  if (!back || back === '/admin') return
+  try {
+    sessionStorage.setItem(RETURN_KEY, JSON.stringify({ back, at: Date.now() }))
+  }
+  catch {}
+}
+function recall(): string | null {
+  try {
+    const stored = sessionStorage.getItem(RETURN_KEY)
+    sessionStorage.removeItem(RETURN_KEY)
+    const { back, at } = JSON.parse(stored ?? '{}') as { back?: string, at?: number }
+    return Date.now() - (at ?? 0) < 15 * 60_000 ? safeReturn(back ?? null) : null
+  }
+  catch {
+    return null
+  }
+}
 
 // Coming back from the sign-in tab.
 const recheck = () => {

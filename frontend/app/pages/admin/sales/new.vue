@@ -20,7 +20,11 @@ const form = useState<Draft>('adminSaleDraft', () => emptyDraft())
 const saved = useState<Saved[]>('adminSaleSaved', () => [])
 
 const errors = ref<FieldError[]>([])
-const notice = ref<{ kind: 'ok' | 'bad', text: string } | null>(null)
+const notice = ref<{ kind: 'ok' | 'bad', text: string, review?: string } | null>(null)
+const messageEl = useTemplateRef<HTMLElement>('messageEl')
+onRelogin(() => {
+  if (notice.value?.text === EXPIRED_TEXT) notice.value.text = RELOGGED_TEXT
+})
 // The count follows the fields as they are corrected.
 const toFix = ref(false)
 const message = computed(() => toFix.value && errors.value.length
@@ -58,7 +62,8 @@ async function fail(list: FieldError[]) {
   toFix.value = true
   await nextTick()
   const first = formEl.value?.querySelector<HTMLElement>('.ad-f.bad')
-  first?.querySelector<HTMLElement>('input, select, button')?.focus()
+  const control = first?.querySelector<HTMLElement>('input, select, button')
+  ;(control ?? messageEl.value)?.focus()
 }
 
 async function submit() {
@@ -85,7 +90,19 @@ async function submit() {
   const { error } = answer
   if (error.code === 'VALIDATION_FAILED') return fail(error.details as FieldError[])
   if (error.code === 'DUPLICATE_LISTING') {
-    const [detail] = error.details as (FieldError & { saleId?: string | null })[]
+    const [detail] = error.details as (FieldError & { saleId?: string | null, reviewId?: string | null })[]
+    if (detail?.reviewId) {
+      errors.value = [{ field: 'listingId', code: 'PENDING_REVIEW', value: body.listingId }]
+      notice.value = {
+        kind: 'bad',
+        text: `沒有新增：${platformName(body.platformId)} 的商品編號 ${body.listingId} 正在待審。請在那一筆核准或略過，同一筆不能計入兩次。`,
+        review: detail.reviewId,
+      }
+      await nextTick()
+      // The message holds the link; on a phone it is far above the field.
+      messageEl.value?.focus()
+      return
+    }
     duplicateOf.value = detail?.saleId ?? null
     errors.value = [{ field: 'listingId', code: 'DUPLICATE_LISTING', value: body.listingId }]
     notice.value = {
@@ -97,6 +114,8 @@ async function submit() {
     return
   }
   notice.value = { kind: 'bad', text: failureText(error) }
+  await nextTick()
+  messageEl.value?.focus()
 }
 const platformName = (id: string) => platforms.value?.items.find((p) => p.id === id)?.name ?? id
 </script>
@@ -107,7 +126,7 @@ const platformName = (id: string) => platforms.value?.items.find((p) => p.id ===
     <div class="ad-split">
       <form ref="formEl" novalidate @submit.prevent="submit">
         <div class="ad-live" role="status">
-          <p v-if="message" class="ad-box" :class="message.kind"><AppIcon :name="message.kind === 'ok' ? 'check' : 'warn'" /><span>{{ message.text }}</span></p>
+          <p v-if="message" ref="messageEl" class="ad-box" :class="message.kind" tabindex="-1"><AppIcon :name="message.kind === 'ok' ? 'check' : 'warn'" /><span>{{ message.text }}<NuxtLink v-if="'review' in message && message.review" class="lnk ad-tap ad-go" :to="`/admin/reviews?id=${message.review}`">看待審 #{{ message.review }}</NuxtLink></span></p>
         </div>
         <AdminFailure v-if="platformsError" what="平台清單" :error="platformsError" @retry="refresh()" />
 

@@ -75,7 +75,7 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     ctx = {
       config: {
         dataset: 'demo', databaseUrl: db.url, adminDatabaseUrl: url.href, host: '127.0.0.1', port: 0,
-        publicOrigin: ORIGIN,
+        publicOrigin: ORIGIN, trustProxy: ['loopback'],
         adminAuth: { clientId: 'client', clientSecret: 'client-secret', allowedGithubId: ADMIN },
       },
       pool: db.pool,
@@ -263,17 +263,67 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     await changed.close();
   });
 
-  it('limits sign-in attempts and ignores X-Forwarded-For', async () => {
-    let last = 0;
-    for (let i = 0; i < 11; i++) {
-      const response = await app.inject({ url: `${BASE}/auth/login`, headers: { 'x-forwarded-for': `10.0.0.${i}` } });
-      last = response.statusCode;
-      if (i === 10) {
-        assert.equal(response.json().error.code, 'TOO_MANY_REQUESTS');
-        assert.equal(response.headers['cache-control'], 'no-store');
-      }
+  // One request to /auth/login from a socket address, optionally with a forwarded chain.
+  const attempt = (remoteAddress: string, forwarded?: string) =>
+    app.inject({
+      url: `${BASE}/auth/login`,
+      remoteAddress,
+      headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded },
+    });
+  const passed = (r: { headers: Record<string, unknown> }) => String(r.headers.location).startsWith('https://github.com/');
+  const BUSY = '/admin/login?error=busy';
+
+  it('ignores X-Forwarded-For from untrusted addresses', async () => {
+    for (let i = 0; i < 10; i++) assert.ok(passed(await attempt('198.51.100.1', `10.0.0.${i}`)), `attempt ${i}`);
+    const last = await attempt('198.51.100.1', '10.0.0.99');
+    assert.equal(last.statusCode, 302);
+    assert.equal(last.headers.location, BUSY);
+    assert.equal(last.headers['cache-control'], 'no-store');
+    // Forging an address neither escapes the limit nor spends that address's quota.
+    for (let i = 0; i < 11; i++) await attempt('198.51.100.2', '203.0.113.9');
+    assert.ok(passed(await attempt('203.0.113.9')));
+  });
+
+  it('limits by the address a trusted proxy appended, not by what the client claimed', async () => {
+    // What the backend receives: "<sent by the client>, <appended by the proxy>".
+    for (let i = 0; i < 10; i++) {
+      assert.ok(passed(await attempt('127.0.0.1', `9.9.9.${i}, 203.0.113.5`)), `attempt ${i}`);
     }
-    assert.equal(last, 429);
+    assert.equal((await attempt('127.0.0.1', '9.9.9.99, 203.0.113.5')).headers.location, BUSY);
+    for (let i = 0; i < 11; i++) await attempt('127.0.0.1', '203.0.113.6, 203.0.113.7');
+    assert.ok(passed(await attempt('127.0.0.1', '203.0.113.6')), 'a named address is not locked out');
+    assert.ok(passed(await attempt('::1', '203.0.113.8')));
+  });
+
+  it('follows TRUST_PROXY', async () => {
+    await app.close();
+    app = await build({ trustProxy: ['10.0.0.0/8'] });
+    for (let i = 0; i < 10; i++) await attempt('10.1.2.3', '203.0.113.5');
+    assert.equal((await attempt('10.1.2.3', '203.0.113.5')).headers.location, BUSY);
+    assert.ok(passed(await attempt('10.1.2.3', '203.0.113.6')));
+  });
+
+  it('redirects a limited callback too', async () => {
+    let last = '';
+    for (let i = 0; i < 11; i++) last = (await callback('x', 'y')).headers.location as string;
+    assert.equal(last, BUSY);
+  });
+
+  it('keeps query strings of admin paths out of the log', async () => {
+    logs = '';
+    const query = '?code=oauth-code-secret&state=oauth-state-secret';
+    const paths = [
+      `${BASE}/auth/callback`, `${BASE}/auth/callback/`, `${BASE}/AUTH/Callback`, '/API/V1/ADMIN/AUTH/CALLBACK',
+      '/api/v1/%61dmin/auth/callback', '/api/v1//admin/auth/callback', '/Admin/login', `${BASE}/auth/login`,
+    ];
+    for (const method of ['GET', 'HEAD', 'POST', 'OPTIONS'] as const) {
+      for (const path of paths) await app.inject({ method, url: path + query });
+    }
+    await app.inject({ url: `${BASE}/auth/callback%3Fcode=oauth-code-secret` });
+    assert.equal(logs.split('"incoming request"').length - 1 > 8, true);
+    assert.ok(!logs.includes('secret'), logs.split('\n').find((l) => l.includes('secret')));
+    await app.inject({ url: '/api/v1/cards?q=visible-keyword' });
+    assert.ok(logs.includes('visible-keyword'), 'public queries are still logged');
   });
 
   // ---------- writes ----------
@@ -420,12 +470,88 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     assert.deepEqual(results.map((r) => r.json().data.acceptedRows).sort((a, b) => a - b), [0, 50]);
   });
 
+  it('returns only the first row errors, with the real count', async () => {
+    // Parser errors and catalogue errors alternate, so the cap has to apply after merging them by line.
+    const rows = Array.from({ length: 1200 }, (_, i) =>
+      i % 2 === 0 ? line(`cap${i}`, ',ZZZ-JP001,relief,PSA,10') : 'x');
+    const done = (await upload([HEAD, ...rows].join('\n'))).json().data;
+    assert.deepEqual([done.totalRows, done.errorRows, done.rowErrors.length], [1200, 1200, 1000]);
+    assert.deepEqual(done.rowErrors.map((e: any) => e.line), Array.from({ length: 1000 }, (_, i) => i + 2));
+    const stored = (await get(`/imports/${done.id}`)).json().data;
+    assert.deepEqual([stored.errorRows, stored.rowErrors.length], [1200, 1000]);
+  });
+
+  it('refuses unknown, repeated or truncated multipart fields instead of importing', async () => {
+    const field = (name: string, value: string, extra = '') =>
+      `Content-Disposition: form-data; name="${name}"\r\n${extra}\r\n${value}`;
+    const file = (name: string) =>
+      `Content-Disposition: form-data; name="${name}"; filename="a.csv"\r\nContent-Type: text/csv\r\n\r\n` +
+      `${HEAD}\n${line('mp1', 'PSA10 SM-51,,,,')}`;
+    const send = (...parts: string[]) =>
+      post('/imports', `${parts.map((p) => `--B\r\n${p}\r\n`).join('')}--B--\r\n`,
+        { 'content-type': 'multipart/form-data; boundary=B' });
+    const isDemo = field('isDemo', 'true');
+    const before = [await count('sales'), await count('import_batches')];
+    const cases: [string, string, string[]][] = [
+      ['dryrun', 'UNKNOWN_FIELD', [isDemo, field('dryrun', 'true'), file('file')]],
+      ['csv', 'UNKNOWN_FIELD', [isDemo, file('file'), file('csv')]],
+      ['dryRun', 'UNKNOWN_FIELD', [isDemo, file('file'), file('dryRun')]],
+      ['file', 'UNKNOWN_FIELD', [isDemo, file('file'), field('file', 'x')]],
+      ['dryRun', 'DUPLICATE_FIELD', [isDemo, field('dryRun', 'true'), field('dryRun', 'false'), file('file')]],
+      ['isDemo', 'DUPLICATE_FIELD', [isDemo, isDemo, file('file')]],
+      ['file', 'DUPLICATE_FIELD', [isDemo, file('file'), file('file')]],
+      ['dryRun', 'TRUNCATED_VALUE', [isDemo, field('dryRun', `true${' '.repeat(200)}`), file('file')]],
+      ['dryRun', 'INVALID_VALUE', [isDemo, field('dryRun', 'true', 'Content-Type: application/json\r\n'), file('file')]],
+    ];
+    for (const [name, code, parts] of cases) {
+      const response = await send(...parts);
+      assert.equal(response.statusCode, 422, `${name} ${code}: ${response.body}`);
+      assert.ok(response.json().error.details.some((d: any) => d.field === name && d.code === code), response.body);
+    }
+    assert.deepEqual([await count('sales'), await count('import_batches')], before);
+    assert.equal((await send(isDemo, field('dryRun', 'true'), file('file'))).statusCode, 200);
+  });
+
   // ---------- reviews ----------
 
   async function pending(id: string): Promise<string> {
     await upload([HEAD, line(id, 'PSA10 TDGS-JP040,,,,')].join('\n'));
     return (await db.pool.query('SELECT id FROM review_queue WHERE listing_id = $1', [id])).rows[0].id;
   }
+
+  it('does not add a sale by hand for a listing that waits for review', async () => {
+    const id = await pending('w1');
+    const before = [await count('sales'), await count('admin_audit_log')];
+    const response = await post('/sales', sale({ listingId: 'w1' }));
+    assert.equal(response.statusCode, 409, response.body);
+    assert.equal(response.json().error.code, 'DUPLICATE_LISTING');
+    assert.deepEqual(response.json().error.details, [{ reviewId: id }]);
+    assert.deepEqual([await count('sales'), await count('admin_audit_log')], before);
+    // Once dismissed it no longer blocks; once a sale exists the answer names the sale.
+    await post(`/reviews/${id}/dismiss`, {});
+    const added = await post('/sales', sale({ listingId: 'w1' }));
+    assert.equal(added.statusCode, 201);
+    await db.pool.query(`UPDATE review_queue SET status = 'pending', resolved_at = NULL, note = NULL WHERE id = $1`, [id]);
+    const again = (await post('/sales', sale({ listingId: 'w1' }))).json().error.details;
+    assert.equal(again[0].saleId, added.json().data.id);
+    assert.equal(again[0].reviewId, undefined);
+  });
+
+  it('never ends up with both a sale and a pending review when they arrive together', async () => {
+    for (let i = 0; i < 10; i++) {
+      const listingId = `race${i}`;
+      await Promise.all([
+        upload([HEAD, line(listingId, 'PSA10 TDGS-JP040,,,,')].join('\n')),
+        post('/sales', sale({ listingId })),
+      ]);
+      const { rows } = await db.pool.query(
+        `SELECT (SELECT count(*) FROM sales WHERE listing_id = $1)::int AS sales,
+                (SELECT count(*) FROM review_queue WHERE listing_id = $1 AND status = 'pending')::int AS reviews`,
+        [listingId],
+      );
+      assert.equal(rows[0].sales + rows[0].reviews, 1, listingId);
+    }
+  });
 
   it('lists reviews with candidates', async () => {
     const id = await pending('r1');
@@ -457,7 +583,12 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     const id = await pending('r3');
     assert.equal((await post(`/reviews/${id}/approve`, { cardId: '999999', grade: 'PSA-10' })).statusCode, 422);
     assert.equal((await post(`/reviews/${id}/approve`, {})).statusCode, 422);
-    await post('/sales', sale({ listingId: 'r3' }));
+    // POST /sales refuses a pending listing, so the sale has to come from elsewhere.
+    await db.pool.query(
+      `INSERT INTO sales (card_print_id, grading_company, grade, platform_id, listing_id, url, price_jpy, sold_on, is_demo)
+       VALUES ($1, 'PSA', '10', 'demo_market', 'r3', 'https://example.com/r3', 1000, '2026-12-20', true)`,
+      [cardId],
+    );
     const response = await post(`/reviews/${id}/approve`, { cardId, grade: 'PSA-10' });
     assert.equal(response.json().error.code, 'DUPLICATE_LISTING');
     const row = await db.pool.query('SELECT status FROM review_queue WHERE id = $1', [id]);

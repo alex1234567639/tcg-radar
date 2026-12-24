@@ -25,8 +25,12 @@ export interface CsvRecord {
 
 /** RFC 4180. Accepts CRLF, LF and CR line ends. Blank lines are returned as records with one empty field. */
 export function parseCsv(input: string): CsvRecord[] {
+  return [...csvRecords(input)];
+}
+
+/** parseCsv one record at a time, so that a file of millions of bad rows is never held as objects. */
+function* csvRecords(input: string): Generator<CsvRecord, void, undefined> {
   const text = input.replace(/^\uFEFF/, '');
-  const records: CsvRecord[] = [];
   let i = 0;
   let line = 1;
 
@@ -36,47 +40,47 @@ export function parseCsv(input: string): CsvRecord[] {
   while (i < text.length) {
     const record: CsvRecord = { line, endLine: line, fields: [], error: null };
     for (;;) {
+      // Fields are sliced out whole: appending a character at a time costs many times their size.
       let field = '';
       const quoted = text[i] === '"';
       if (quoted) {
-        i++;
+        let start = ++i;
         for (;;) {
           if (i >= text.length) {
             record.error = 'UNTERMINATED_QUOTE';
             break;
           }
           if (text[i] === '"') {
-            if (text[i + 1] !== '"') {
-              i++;
-              break;
-            }
-            field += '"';
+            if (text[i + 1] !== '"') break;
+            field += text.slice(start, i + 1);
             i += 2;
+            start = i;
             continue;
           }
           const nl = newlineLength(i);
           if (nl > 0) line++;
-          field += text.slice(i, i + (nl || 1));
           i += nl || 1;
         }
+        field += text.slice(start, i);
+        if (i < text.length) i++;
       }
       // Unquoted text, or characters wrongly following a closing quote.
+      const start = i;
       while (i < text.length && text[i] !== ',' && newlineLength(i) === 0) {
         if (text[i] === '"' || quoted) record.error ??= 'STRAY_QUOTE';
-        field += text[i];
         i++;
       }
+      field += text.slice(start, i);
       record.fields.push(field);
       if (text[i] !== ',') break;
       i++;
     }
     record.endLine = line;
-    records.push(record);
     const nl = newlineLength(i);
     if (nl > 0) line++;
     i += nl;
+    yield record;
   }
-  return records;
 }
 
 // ---------- sales import ----------
@@ -151,11 +155,16 @@ export interface ImportOptions {
   knownPlatforms: Iterable<Platform>;
 }
 
+/** A file full of bad rows must not turn into a huge response and database row. */
+export const MAX_ROW_ERRORS = 1000;
+const MAX_ERROR_VALUE_LENGTH = 200;
+
 export interface ImportResult {
   rows: ImportRow[];
+  /** The first MAX_ROW_ERRORS only; failedRowCount counts every failed row. File errors and ignored columns are capped alike. */
   rowErrors: RowError[];
   fileErrors: FileError[];
-  /** Non-blank records after the header: always rows.length + failedRowCount. */
+  /** Records after the header, blank ones excluded: always rows.length + failedRowCount. */
   totalRows: number;
   failedRowCount: number;
   blankLines: number[];
@@ -235,28 +244,30 @@ export function importSalesCsv(text: string, options: ImportOptions): ImportResu
   const today = toTokyoDate(options.now);
   const platforms = new Set(options.knownPlatforms);
 
-  const records = parseCsv(text).filter((r) => {
-    const blank = r.fields.length === 1 && r.fields[0] === '' && r.line === r.endLine && !r.error;
-    if (blank) result.blankLines.push(r.line);
-    return !blank;
-  });
-  const [header, ...body] = records;
+  // Spreadsheets leave rows of empty cells (",,,,") after the data; those are blank lines too.
+  function* filledRecords() {
+    for (const r of csvRecords(text)) {
+      if (!r.error && r.fields.every((f) => f.trim() === '')) result.blankLines.push(r.line);
+      else yield r;
+    }
+  }
+  const records = filledRecords();
+  const header = records.next().value;
   if (!header) {
     result.fileErrors.push({ line: 1, code: 'EMPTY_FILE', column: null });
     return result;
   }
   const { positions, ignored, errors } = readHeader(header);
-  result.ignoredColumns = ignored;
-  result.totalRows = body.length;
-  if (errors.length > 0) {
-    // Without a usable header no row can be read; the file error accounts for all of them.
-    result.fileErrors = errors;
-    result.failedRowCount = body.length;
-    return result;
-  }
+  result.ignoredColumns = ignored.slice(0, MAX_ROW_ERRORS);
 
   const seen = new Set<string>();
-  for (const record of body) {
+  for (const record of records) {
+    result.totalRows++;
+    // Without a usable header no row can be read; the file error accounts for all of them.
+    if (errors.length > 0) {
+      result.failedRowCount++;
+      continue;
+    }
     const found: RowError[] = [];
     const row = readRow(record, found);
     if (row) {
@@ -270,8 +281,9 @@ export function importSalesCsv(text: string, options: ImportOptions): ImportResu
       }
     }
     result.failedRowCount++;
-    result.rowErrors.push(...found);
+    result.rowErrors.push(...found.slice(0, MAX_ROW_ERRORS - result.rowErrors.length));
   }
+  result.fileErrors = errors.slice(0, MAX_ROW_ERRORS);
   return result;
 
   function fail(
@@ -281,7 +293,7 @@ export function importSalesCsv(text: string, options: ImportOptions): ImportResu
     column: ImportColumn | null = null,
     value: string | null = null,
   ): void {
-    into.push({ line: record.line, endLine: record.endLine, code, column, value });
+    into.push({ line: record.line, endLine: record.endLine, code, column, value: value?.slice(0, MAX_ERROR_VALUE_LENGTH) ?? null });
   }
 
   function readRow(record: CsvRecord, found: RowError[]): ImportRow | null {

@@ -41,11 +41,15 @@ function add(card: CardSummary) {
   nextTick(() => document.getElementById('f-r-grade')?.focus())
 }
 const heading = useTemplateRef<HTMLElement>('heading')
-defineExpose({ focus: () => heading.value?.focus() })
+const root = useTemplateRef<HTMLElement>('root')
+const problemEl = useTemplateRef<HTMLElement>('problemEl')
+// The buttons are disabled while sending, so focus has to be put somewhere after a failure.
+const focusFailure = () => (problemEl.value ?? root.value?.querySelector<HTMLElement>('.ad-f.bad input, .ad-f.bad textarea'))?.focus()
+defineExpose({ focus: () => heading.value?.focus(), focusFailure })
 </script>
 
 <template>
-  <article class="ad-item">
+  <article ref="root" class="ad-item">
     <p class="ad-by">
       <AdminDatasetTag :is-demo="item.isDemo" />
       <span class="tag" :class="item.verdict === 'rejected' ? 'mute' : 'warn'">{{ VERDICT_TEXT[item.verdict] }}</span>
@@ -98,7 +102,7 @@ defineExpose({ focus: () => heading.value?.focus() })
       </AdminField>
 
       <div class="ad-decide">
-        <p v-if="problem" class="ad-box bad" role="alert"><AppIcon name="warn" /><span>{{ problem }}</span></p>
+        <p v-if="problem" ref="problemEl" class="ad-box bad" role="alert" tabindex="-1"><AppIcon name="warn" /><span>{{ problem }}</span></p>
         <p class="ad-will">
           <template v-if="!missing && chosen && draft.grade">
             收錄成 <b>{{ pickName(chosen.names, 'zh-TW').text }}</b> {{ chosen.cardNumber }} <b>{{ RARITY_TEXT[chosen.rarity] }} {{ formatGradeLabel(draft.grade) }}</b>，{{ item.isDemo ? '示範資料' : '真實成交' }}

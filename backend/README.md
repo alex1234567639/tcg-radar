@@ -93,8 +93,14 @@ CSV 必填欄位：`sold_on`、`price_jpy`、`platform`、`listing_id`、`url`�
 
 **部署注意**：
 
-- 登入兩端點每個來源 IP 每分鐘各 10 次。伺服器預設不信任 `X-Forwarded-For`（任何人都能偽造），所以放在反向代理後面時，所有人共用代理的 IP 與同一個額度，別人可以讓站主暫時無法登入。請在代理上依真實 IP 限流；若要讓本程式分辨，需在建立 Fastify 時把 `trustProxy` 設成代理的位址（目前沒有這個設定）。
-- callback 的網址帶 OAuth `code`，本程式不寫進紀錄；代理的存取紀錄也要略過它的查詢字串。
+- 登入兩端點每個來源 IP 每分鐘各 10 次，超過時導到 `/admin/login?error=busy`。
+- 來源 IP 由 `TRUST_PROXY` 決定：只有從這些位址連進來的請求，它的 `X-Forwarded-For` 才會採信，而且從尾端往前讀，取第一個不在清單內的位址。值是逗號分隔的 IP、CIDR，或 `loopback`、`linklocal`、`uniquelocal`，預設 `loopback`。不接受 `true` 或 `/0`。
+  - 前端的 `/api` 代理會把連到它的位址接在 `X-Forwarded-For` 尾端。前端與後端在同一台機器時用預設值即可；不同機器時填前端伺服器的位址。
+  - 前端前面還有反向代理（例如 nginx）時，該代理**必須**附加或覆寫 `X-Forwarded-For`（nginx：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`），否則訪客自填的值會原樣通過、可藉此繞過限流；代理不在本機時，它的位址也要加進 `TRUST_PROXY`。CDN 同理。
+  - 清單只放自己的代理。範圍開太大（例如整個內網），範圍內的任何機器都能冒充任意 IP。
+  - 前端代理拿不到連線位址時（`nuxt dev`，或以 Unix socket 監聽）不轉送這個標頭，所有人共用同一個額度。
+- 本程式的紀錄不記任何 `/admin` 網址的查詢字串。
+- callback 的網址帶 OAuth `code`，代理的存取紀錄也要略過它的查詢字串。
 - 尚未完成的登入狀態存在記憶體，只支援單一伺服器程序。
 
 **資料庫角色**：`DATABASE_URL`（公開端點）與 `ADMIN_DATABASE_URL`（後台）用兩個不同的角色，都不是資料表擁有者。以擁有者執行一次（角色名稱與密碼自訂，密碼不進版控）：

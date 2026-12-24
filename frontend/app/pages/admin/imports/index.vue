@@ -19,6 +19,10 @@ const fileProblems = ref<FileProblem[]>([])
 const failure = ref<string | null>(null)
 const input = useTemplateRef<HTMLInputElement>('input')
 const resultHeading = useTemplateRef<HTMLElement>('resultHeading')
+const failureEl = useTemplateRef<HTMLElement>('failureEl')
+onRelogin(() => {
+  if (failure.value === EXPIRED_TEXT) failure.value = RELOGGED_TEXT
+})
 
 function reset() {
   latest++
@@ -52,6 +56,8 @@ async function send(dryRun: boolean) {
   }
   if (chosen.size > MAX_CSV_BYTES) {
     failure.value = failureText({ code: 'FILE_TOO_LARGE', status: 413, details: [] })
+    await nextTick()
+    failureEl.value?.focus()
     return
   }
   const mine = ++latest
@@ -78,15 +84,20 @@ async function send(dryRun: boolean) {
     }
   }
   else if (answer.error.code === 'VALIDATION_FAILED') {
+    checked.value = null
     const details = answer.error.details as (FieldError | FileProblem)[]
     fileProblems.value = details.filter((d): d is FileProblem => 'line' in d)
     errors.value = details.filter((d): d is FieldError => 'field' in d)
   }
-  else if (answer.error.code === 'DUPLICATE_LISTING') failure.value = '匯入途中有相同的商品編號被寫入，這次整個檔案都沒有寫入。請重新檢查一次。'
+  else if (answer.error.code === 'DUPLICATE_LISTING') {
+    // The check no longer holds. After any other failure it does, and can be sent again as it is.
+    checked.value = null
+    failure.value = '匯入途中有相同的商品編號被寫入，這次整個檔案都沒有寫入。請重新檢查一次。'
+  }
   else if (answer.error.status === 0) failure.value = '連不上伺服器，或選好的檔案在檢查後被改過。重新選一次檔案再試；重複的商品編號不會被寫入兩次。'
   else failure.value = failureText(answer.error)
   await nextTick()
-  resultHeading.value?.focus()
+  ;(failureEl.value ?? resultHeading.value)?.focus()
 }
 const errorOf = (field: string) => {
   const found = errors.value.find((e) => e.field === field)
@@ -139,7 +150,7 @@ async function more() {
     </form>
 
     <div aria-live="polite">
-      <div v-if="failure" ref="resultHeading" class="ad-box bad" tabindex="-1"><AppIcon name="warn" /><p>{{ failure }}</p></div>
+      <div v-if="failure && !checked" ref="failureEl" class="ad-box bad" tabindex="-1"><AppIcon name="warn" /><p>{{ failure }}</p></div>
       <section v-else-if="fileProblems.length" class="ad-res">
         <h2 ref="resultHeading" class="ad-h2" tabindex="-1">這個檔案讀不了，什麼都沒有寫入</h2>
         <ul class="ad-list">
@@ -149,6 +160,7 @@ async function more() {
       <section v-else-if="checked" class="ad-res">
         <h2 ref="resultHeading" class="ad-h2" tabindex="-1">檢查結果 <AdminDatasetTag :is-demo="checked.isDemo" /> <span class="sub">還沒有寫入</span></h2>
         <AdminCounts :record="checked" />
+        <div v-if="failure" ref="failureEl" class="ad-box bad" tabindex="-1"><AppIcon name="warn" /><p>{{ failure }}</p></div>
         <div class="ad-acts">
           <button v-if="writes" type="button" class="btn pri" :disabled="busy !== null" @click="send(false)">
             {{ busy === 'import' ? '匯入中…' : `匯入 ${writes} 列${checked.isDemo ? '示範資料' : '真實成交'}` }}

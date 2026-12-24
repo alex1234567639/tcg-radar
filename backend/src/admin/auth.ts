@@ -128,6 +128,11 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext): void 
     // The callback URL carries the OAuth code and state; 'warn' keeps request lines out of the log.
     logLevel: 'warn',
     config: { public: true, rateLimit: LOGIN_RATE_LIMIT },
+    // The browser navigates to these two, so being limited must land on a page, not on JSON.
+    errorHandler: (error: unknown, _request: FastifyRequest, reply: FastifyReply) => {
+      if ((error as { statusCode?: number }).statusCode !== 429) throw error;
+      return reply.redirect('/admin/login?error=busy');
+    },
   } as const;
 
   const configured = (): AdminAuthConfig => {

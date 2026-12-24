@@ -2,7 +2,7 @@ import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import { lookupPrints, parseCardNumber, type CardCatalogue } from '../core/card-number.ts';
-import { importSalesCsv, type ImportRow, type RowError } from '../core/import-csv.ts';
+import { importSalesCsv, MAX_ROW_ERRORS, type ImportRow, type RowError } from '../core/import-csv.ts';
 import { parseTitle } from '../core/parse-title.ts';
 import { envelope, type AppContext } from '../http/context.ts';
 import { ApiError } from '../http/errors.ts';
@@ -26,13 +26,26 @@ interface Upload {
 async function readUpload(request: FastifyRequest): Promise<Upload> {
   const fields = new Map<string, string>();
   let file: { bytes: Buffer; name: string } | null = null;
+  // Anything unexpected refuses the whole request: a misspelt or lost dryRun would otherwise write.
+  const errors: FieldError[] = [];
+  const seen = new Set<string>();
   try {
     for await (const part of request.parts()) {
-      if (part.type === 'file') {
-        const bytes = await part.toBuffer();
-        if (part.fieldname === 'file') file = { bytes, name: part.filename };
-      } else if (!part.valueTruncated && typeof part.value === 'string') {
-        fields.set(part.fieldname, part.value);
+      const name = part.fieldname;
+      const known = part.type === 'file' ? name === 'file' : name === 'isDemo' || name === 'dryRun';
+      const problem = !known ? 'UNKNOWN_FIELD' : seen.has(name) ? 'DUPLICATE_FIELD' : null;
+      seen.add(name);
+      if (problem) {
+        errors.push(fieldError(name, problem, null));
+        if (part.type === 'file') part.file.resume();
+      } else if (part.type === 'file') {
+        file = { bytes: await part.toBuffer(), name: part.filename };
+      } else if (part.valueTruncated) {
+        errors.push(fieldError(name, 'TRUNCATED_VALUE', null));
+      } else if (typeof part.value !== 'string') {
+        errors.push(fieldError(name, 'INVALID_VALUE', null));
+      } else {
+        fields.set(name, part.value);
       }
     }
   } catch (error) {
@@ -42,7 +55,7 @@ async function readUpload(request: FastifyRequest): Promise<Upload> {
     throw new ApiError('INVALID_PARAMETER', 'Malformed multipart request');
   }
 
-  const errors: FieldError[] = [];
+  if (errors.length > 0) throw invalid(errors);
   const flag = (name: string, fallback: string | null) => {
     const value = fields.get(name) ?? fallback;
     if (value !== 'true' && value !== 'false') {
@@ -91,10 +104,15 @@ function findPrint(catalogue: CardCatalogue, card: NonNullable<ImportRow['card']
 function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, catalogue: CardCatalogue, isDemo: boolean) {
   const sales: { row: ImportRow; sale: NewSale }[] = [];
   const reviews: { row: ImportRow; review: Record<string, unknown> & { verdict: string } }[] = [];
+  // One error per row; rows are in file order, so the kept ones are the first.
   const errors: ImportRowError[] = [];
+  let errorCount = 0;
   for (const row of rows) {
-    const fail = (code: ImportRowError['code'], column: ImportRowError['column'], value: string) =>
-      errors.push({ line: row.line, endLine: row.line, code, column, value: value.slice(0, 200) });
+    const fail = (code: ImportRowError['code'], column: ImportRowError['column'], value: string) => {
+      if (errorCount++ < MAX_ROW_ERRORS) {
+        errors.push({ line: row.line, endLine: row.line, code, column, value: value.slice(0, 200) });
+      }
+    };
     // The core does not limit lengths, and its URL test is looser than the database's.
     if (!isListingId(row.listingId)) {
       fail('INVALID_LISTING_ID', 'listingId', row.listingId);
@@ -138,7 +156,7 @@ function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, cat
       });
     }
   }
-  return { sales, reviews, errors };
+  return { sales, reviews, errors, errorCount };
 }
 
 async function runImport(db: PoolClient, ctx: AppContext, upload: Upload, githubId: string) {
@@ -158,7 +176,9 @@ async function runImport(db: PoolClient, ctx: AppContext, upload: Upload, github
     await loadCatalogue(db),
     upload.isDemo,
   );
-  const rowErrors: ImportRowError[] = [...parsed.rowErrors, ...sorted.errors].sort((a, b) => a.line - b.line);
+  const rowErrors: ImportRowError[] = [...parsed.rowErrors, ...sorted.errors]
+    .sort((a, b) => a.line - b.line)
+    .slice(0, MAX_ROW_ERRORS);
   const rejected = sorted.reviews.filter((r) => r.review.verdict === 'rejected').length;
   const summary = {
     id: null as string | null,
@@ -171,7 +191,7 @@ async function runImport(db: PoolClient, ctx: AppContext, upload: Upload, github
     acceptedRows: sorted.sales.length,
     reviewRows: sorted.reviews.length - rejected,
     rejectedRows: rejected,
-    errorRows: parsed.failedRowCount + sorted.errors.length,
+    errorRows: parsed.failedRowCount + sorted.errorCount,
     rowErrors,
     ignoredColumns: parsed.ignoredColumns,
     createdAt: isoSeconds(now),
@@ -232,7 +252,8 @@ export async function registerImportRoutes(app: FastifyInstance, ctx: AppContext
   // read as Latin-1.
   const uploadOptions = {
     defParamCharset: 'utf8',
-    limits: { fileSize: MAX_CSV_BYTES, files: 1, fields: 4, parts: 5, fieldSize: 100 },
+    // A little above the three expected parts, so that extra ones can be named in the 422.
+    limits: { fileSize: MAX_CSV_BYTES, files: 2, fields: 6, parts: 8, fieldSize: 100 },
   };
   await app.register(multipart, uploadOptions);
 

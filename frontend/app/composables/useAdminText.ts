@@ -94,13 +94,18 @@ export function fieldErrorText({ field, code }: FieldError): string {
   if (code === 'MISSING_VALUE') {
     return ['cardId', 'grade', 'platformId', 'isDemo', 'file'].includes(field) ? `還沒選${FIELD_TEXT[field]}` : `還沒填${FIELD_TEXT[field] ?? '這一欄'}`
   }
+  if (code === 'PENDING_REVIEW') return '相同的商品編號正在待審'
   // Free text has no file encoding to blame: it is too long, or holds a character that cannot be stored.
   if (code === 'INVALID_ENCODING') return '超過 1,000 字，或有無法儲存的字元'
   return inputErrorText(code)
 }
 
+export const EXPIRED_TEXT = '登入已過期，這次沒有送出。重新登入後再按一次。'
+/** Takes the place of EXPIRED_TEXT once the session is back. */
+export const RELOGGED_TEXT = '已經重新登入。剛才那次沒有送出，可以再按一次。'
+
 export function failureText({ code, status }: ApiFailure): string {
-  if (status === 401) return '登入已過期，這次沒有送出。重新登入後再按一次。'
+  if (status === 401) return EXPIRED_TEXT
   if (status === 403) return '伺服器拒絕了這次操作，沒有寫入。重新整理頁面再試。'
   if (code === 'FILE_TOO_LARGE') return '檔案超過 5 MB。請分成幾個檔案。'
   if (code === 'TOO_MANY_REQUESTS') return '操作太頻繁，過一分鐘再試。'

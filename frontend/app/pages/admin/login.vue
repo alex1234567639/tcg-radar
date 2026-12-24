@@ -9,6 +9,7 @@ const { identify } = useAdminApi()
 const PROBLEMS: Record<string, { title: string, note: string }> = {
   forbidden: { title: '這個 GitHub 帳號不能進後台', note: '後台只開放站主的帳號。先在 GitHub 換成站主的帳號，再回來登入。' },
   expired: { title: '登入逾時', note: '在 GitHub 停留超過 10 分鐘，或中途換了瀏覽器。重新登入一次就好。' },
+  busy: { title: '登入嘗試太頻繁', note: '請一分鐘後再試。' },
   failed: { title: 'GitHub 登入沒有完成', note: '可能是取消了授權，或 GitHub 暫時沒有回應。過一會再試；一直失敗就檢查後端的 OAuth 設定。' },
 }
 const problem = computed(() => {

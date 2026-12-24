@@ -23,7 +23,11 @@ export default defineNuxtConfig({
     // Server only. Overridden at run time by NUXT_BACKEND_URL.
     backendUrl: 'http://127.0.0.1:3001',
   },
-  routeRules: { '/admin/**': { headers: { 'X-Robots-Tag': 'noindex, nofollow' } } },
+  routeRules: {
+    // The whole site, because the router ignores upper and lower case in /admin and these rules do not.
+    '/**': { headers: { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" } },
+    '/admin/**': { headers: { 'X-Robots-Tag': 'noindex, nofollow' } },
+  },
   app: { head: { meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }] } },
   i18n: {
     strategy: 'prefix_except_default',

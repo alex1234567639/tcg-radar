@@ -6,6 +6,8 @@ const props = defineProps<{ record: ImportRecord }>()
 const shown = ref(STEP)
 watch(() => props.record, () => (shown.value = STEP))
 const errors = computed(() => props.record.rowErrors ?? [])
+// The server lists at most 1,000 problems, while errorRows counts every bad row.
+const cut = computed(() => new Set(errors.value.map((e) => e.line)).size < props.record.errorRows)
 const header = (column: string | null) => CSV_COLUMNS.find((c) => c.column === column)?.names[0]
 </script>
 
@@ -16,7 +18,7 @@ const header = (column: string | null) => CSV_COLUMNS.find((c) => c.column === c
       <span>沒有讀取這些欄位：<template v-for="(name, i) in record.ignoredColumns" :key="i"><code>{{ name || '（空白欄名）' }}</code>{{ ' ' }}</template></span>
     </p>
     <section v-if="errors.length">
-      <h2 class="ad-h2">錯誤 <span class="sub">{{ record.errorRows }} 列，共 {{ errors.length }} 處。改好後重新上傳，已收錄的列會因為商品編號重複而被擋下，不會重複計入。</span></h2>
+      <h2 class="ad-h2">錯誤 <span class="sub">{{ formatNumber(record.errorRows) }} 列，<template v-if="cut">只列出前 {{ formatNumber(errors.length) }} 筆</template><template v-else>共 {{ errors.length }} 處</template>。改好後重新上傳，已收錄的列會因為商品編號重複而被擋下，不會重複計入。</span></h2>
       <table class="t ad-t ad-errs">
         <thead><tr><th scope="col" class="r">行</th><th scope="col">欄位</th><th scope="col">原因</th><th scope="col">檔案裡的值</th></tr></thead>
         <tbody>

@@ -40,10 +40,10 @@
 | 401 | `UNAUTHENTICATED` | 後台端點未登入 |
 | 403 | `FORBIDDEN` | 已登入但沒有權限 |
 | 404 | `CARD_NOT_FOUND`、`NOT_FOUND` | 沒有這張卡；沒有這個端點或項目 |
-| 409 | `DUPLICATE_LISTING`、`ALREADY_RESOLVED` | 同平台同商品編號已存在；待審項目已處理過 |
+| 409 | `DUPLICATE_LISTING`、`ALREADY_RESOLVED` | 同平台同商品編號已存在（成交或待審）；待審項目已處理過 |
 | 413 | `FILE_TOO_LARGE` | CSV 超過 5 MB |
 | 422 | `VALIDATION_FAILED` | 欄位內容不合法，`details` 列出每一項 |
-| 429 | `TOO_MANY_REQUESTS` | 登入嘗試過於頻繁 |
+| 429 | `TOO_MANY_REQUESTS` | 請求過於頻繁。登入的兩個端點改為 302，見「後台端點」 |
 | 500 | `INTERNAL` | 不外洩細節 |
 
 ## 共用型別
@@ -272,6 +272,7 @@
 | `GET /admin/me` | `{ "githubId": "1", "login": "name", "csrfToken": "…" }`，未登入回 401 |
 | `POST /admin/auth/logout` | 撤銷工作階段，204 |
 
+- `login` 與 `callback` 依來源 IP 限流（各每分鐘 10 次）。超過時不回 JSON，而是 302 到 `/admin/login?error=busy`。`/admin/login` 的 `error` 共有 `forbidden`、`expired`、`failed`、`busy`。來源 IP 的判定見 `backend/README.md`「部署注意」。
 - 工作階段是隨機權杖，放在 `HttpOnly`、`SameSite=Lax` 的 cookie（HTTPS 時加 `Secure`），資料庫只存雜湊值，7 天到期。不保存 GitHub 的 access token。
 - 每次請求都重新比對 `ADMIN_GITHUB_ID`，改了環境變數舊的工作階段就失效。
 - 所有寫入要帶標頭 `X-CSRF-Token`，值取自 `/admin/me`；`Origin` 與 `PUBLIC_ORIGIN` 不同時拒絕。兩者都回 403。
@@ -297,10 +298,10 @@
   "title": null, "isDemo": true
 }
 ```
-201 回傳 `Sale`。422 的 `details` 每項為 `{ "field", "code", "value" }`，`code` 沿用 CSV 的列錯誤代碼，另有 `UNKNOWN_CARD`。重複時 409 `DUPLICATE_LISTING`，`details` 附既有成交的 id。
+201 回傳 `Sale`。422 的 `details` 每項為 `{ "field", "code", "value" }`，`code` 沿用 CSV 的列錯誤代碼，另有 `UNKNOWN_CARD`。重複時 409 `DUPLICATE_LISTING`：已有成交時 `details` 為 `[{ "field": "listingId", "code": "DUPLICATE_LISTING", "value": "x123", "saleId": "981" }]`；沒有成交但同商品編號正在待審（`pending`）時為 `[{ "reviewId": "31" }]`，要先核准或略過那一筆。
 
 ### `POST /admin/imports`：CSV 匯入
-`multipart/form-data`：`file`（UTF-8 CSV）、`isDemo`、`dryRun`（`true` 時只檢查不寫入，預設 `false`）。欄位名稱見 `backend/README.md`。
+`multipart/form-data`：`file`（UTF-8 CSV）、`isDemo`、`dryRun`（`true` 時只檢查不寫入，預設 `false`）。欄位名稱見 `backend/README.md`。不認得的欄位、重複的欄位、被截斷的值（超過 100 bytes）或不是純文字的值一律 422，什麼都不寫入，`details` 的 `code` 為 `UNKNOWN_FIELD`、`DUPLICATE_FIELD`、`TRUNCATED_VALUE`、`INVALID_VALUE`。
 ```json
 {
   "id": "5", "source": "csv", "fileName": "sales.csv", "isDemo": true, "dryRun": false, "status": "completed",
@@ -310,6 +311,8 @@
   "createdAt": "2026-12-25T03:00:00Z"
 }
 ```
+- `rowErrors` 最多前 1000 筆（依行號）；`errorRows` 仍是出錯列的實際數量。`value` 最長 200 字。檔案層級的 422 `details` 與 `ignoredColumns` 同樣最多 1000 項。
+- 所有欄位都是空白的列（例如試算表尾端的 `,,,,,`）當作空白列：不算 `totalRows`，也不報錯。
 - `totalRows` 等於後四項相加。`dryRun` 時 `id` 為 `null`。
 - 每一列的去向：有完整卡片欄位就直接對目錄；只有標題就交給 `parseTitle`。`accepted` 寫入成交；`needs_review` 與 `rejected` 進待審清單；格式錯誤只列在 `rowErrors`。
 - 商品編號已存在（檔案內、成交紀錄或待處理的待審項目）為 `DUPLICATE_LISTING`；有卡片欄位但目錄沒有這張卡為 `UNKNOWN_CARD`。

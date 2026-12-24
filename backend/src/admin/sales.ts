@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { PoolClient } from 'pg';
 import { toTokyoDate } from '../core/dates.ts';
 import { parseImportDate } from '../core/import-csv.ts';
 import { envelope, type AppContext } from '../http/context.ts';
@@ -25,6 +26,14 @@ export async function findSaleId(
 ): Promise<string | null> {
   const { rows } = await db.query<{ id: string }>(
     'SELECT id FROM sales WHERE platform_id = $1 AND listing_id = $2',
+    [platformId, listingId],
+  );
+  return rows[0]?.id ?? null;
+}
+
+async function findPendingReviewId(db: PoolClient, platformId: string, listingId: string): Promise<string | null> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT id FROM review_queue WHERE platform_id = $1 AND listing_id = $2 AND status = 'pending'`,
     [platformId, listingId],
   );
   return rows[0]?.id ?? null;
@@ -104,6 +113,11 @@ export function registerSaleRoutes(app: FastifyInstance, ctx: AppContext): void 
       await lockSaleWrites(db);
       const [row] = await insertSales(db, [sale]);
       if (!row) throw duplicateListing(sale.listingId, await findSaleId(db, sale.platformId, sale.listingId));
+      // Checked under the lock that imports also take; throwing rolls the insert back.
+      const reviewId = await findPendingReviewId(db, sale.platformId, sale.listingId);
+      if (reviewId !== null) {
+        throw new ApiError('DUPLICATE_LISTING', 'This listing is waiting for review', [{ reviewId }]);
+      }
       await audit(db, session.githubId, 'sale.create', `sale:${row.id}`, ctx.now());
       return readSale(db, row.id);
     });

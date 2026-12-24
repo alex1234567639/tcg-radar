@@ -39,6 +39,8 @@ const selectedId = ref<string | null>(null)
 const selected = computed(() => items.value.find((i) => i.id === selectedId.value) ?? null)
 const position = computed(() => items.value.findIndex((i) => i.id === selectedId.value))
 let latest = 0
+// Decided on this page. A list asked for before the decision may still hold them.
+const handled = new Set<string>()
 
 const isWide = () => window.matchMedia('(min-width: 900px)').matches
 
@@ -51,6 +53,7 @@ async function load(more = false) {
   error.value = answer.ok ? null : answer.error
   if (!answer.ok) return
   const known = new Set(more ? items.value.map((i) => i.id) : [])
+  if (filters.value.status === 'pending') handled.forEach((id) => known.add(id))
   items.value = [...(more ? items.value : []), ...answer.data.items.filter((i) => !known.has(i.id))]
   total.value = answer.data.total
   cursor.value = answer.data.nextCursor
@@ -61,31 +64,72 @@ async function load(more = false) {
 watch(listQuery, () => {
   notice.value = null
   selectedId.value = null
-  load()
+  load().then(openWanted)
 })
-watch(() => session.value.expired, (expired) => {
-  if (!expired && error.value) load()
+onRelogin(() => {
+  if (error.value) load().then(openWanted)
 })
+
+// ---------- ?id= opens one item of the list, e.g. from a duplicate found while adding a sale ----------
+const wantedId = () => (/^[1-9]\d{0,17}$/.test(String(route.query.id ?? '')) ? String(route.query.id) : null)
+let wanted = wantedId()
+watch(() => route.query.id, () => {
+  wanted = wantedId()
+  if (!loading.value) openWanted()
+})
+async function openWanted() {
+  const id = wanted
+  const query = listQuery.value
+  const has = () => items.value.some((i) => i.id === id)
+  if (!id) return
+  while (!error.value && !has() && cursor.value && query === listQuery.value) await load(true)
+  // A failed or replaced list says nothing about the item: it stays wanted.
+  if (error.value || loading.value || query !== listQuery.value || wanted !== id) return
+  wanted = null
+  if (!has()) {
+    notice.value = { kind: 'bad', text: `清單裡找不到待審 #${id}，可能已經處理過，或不符合目前的篩選條件。` }
+    return
+  }
+  await show(id)
+  listEl.value?.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+}
 
 // ---------- one item ----------
 // Drafts outlive a change of item, an expired session and a look at another back-office page.
 const drafts = useState<Record<string, ReviewDraft>>('adminReviewDrafts', () => ({}))
 const draft = computed<ReviewDraft | null>(() => (selectedId.value ? drafts.value[selectedId.value] ?? null : null))
 const busy = ref(false)
-const errors = ref<FieldError[]>([])
-const problem = ref<string | null>(null)
-const notice = ref<{ kind: 'ok' | 'bad', text: string } | null>(null)
-const itemEl = useTemplateRef<{ focus: () => void }>('itemEl')
+// What went wrong belongs to the item that was sent, not to the one on screen when the answer comes.
+const failures = ref<Record<string, { errors: FieldError[], problem: string | null }>>({})
+const errors = computed(() => failures.value[selectedId.value ?? '']?.errors ?? [])
+const problem = computed(() => failures.value[selectedId.value ?? '']?.problem ?? null)
+const notice = ref<{ kind: 'ok' | 'bad', text: string, back?: string } | null>(null)
+const itemEl = useTemplateRef<{ focus: () => void, focusFailure: () => void }>('itemEl')
 const emptyEl = useTemplateRef<HTMLElement>('emptyEl')
 const listEl = useTemplateRef<HTMLElement>('listEl')
 
+// The one tab stop of the list. It follows the selection, and on a phone the arrow keys alone.
+const focusId = ref<string | null>(null)
+const tabStop = computed(() =>
+  [focusId.value, selectedId.value].find((id) => items.value.some((i) => i.id === id)) ?? items.value[0]?.id ?? null)
+
 watch(selectedId, (id) => {
-  if (id) drafts.value[id] ??= { extra: [], cardId: null, grade: null, note: '' }
-  errors.value = []
-  problem.value = null
+  if (!id) return
+  focusId.value = id
+  drafts.value[id] ??= { extra: [], cardId: null, grade: null, note: '' }
 }, { flush: 'sync' })
-watch(() => draft.value?.cardId, () => (errors.value = errors.value.filter((e) => e.field !== 'cardId')))
-watch(() => draft.value?.grade, () => (errors.value = errors.value.filter((e) => e.field !== 'grade')))
+for (const field of ['cardId', 'grade'] as const) {
+  watch(() => [selectedId.value, draft.value?.[field]] as const, ([id, value], [wasId, was]) => {
+    const failure = id && id === wasId && value !== was ? failures.value[id] : null
+    if (failure) failure.errors = failure.errors.filter((e) => e.field !== field)
+  })
+}
+onRelogin(() => {
+  for (const failure of Object.values(failures.value)) {
+    if (failure.problem === EXPIRED_TEXT) failure.problem = RELOGGED_TEXT
+  }
+  if (notice.value) notice.value.text = notice.value.text.replace(EXPIRED_TEXT, RELOGGED_TEXT)
+})
 
 async function show(id: string | null) {
   selectedId.value = id
@@ -93,15 +137,26 @@ async function show(id: string | null) {
   if (id) itemEl.value?.focus()
   else emptyEl.value?.focus()
 }
-/** Takes a handled item out of the queue and opens the one after it. */
+const focusOption = (id: string | null) => listEl.value?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus()
+
+/** Takes a handled item out of the queue. Opens the one after it, unless the user has already moved on. */
 async function next(id: string) {
-  const at = items.value.findIndex((i) => i.id === id)
-  items.value = items.value.filter((i) => i.id !== id)
-  total.value = Math.max(0, total.value - 1)
-  if (!items.value[at] && cursor.value) await load(true)
-  await show((items.value[at] ?? items.value[0])?.id ?? null)
+  handled.add(id)
+  const at = filters.value.status === 'pending' ? items.value.findIndex((i) => i.id === id) : -1
+  if (at >= 0) {
+    items.value = items.value.filter((i) => i.id !== id)
+    total.value = Math.max(0, total.value - 1)
+    if (!items.value[at] && cursor.value) await load(true)
+    if (selectedId.value === id) await show((items.value[at] ?? items.value[0])?.id ?? null)
+    else {
+      await nextTick()
+      // The handled option may have held the focus.
+      if (document.activeElement === document.body) focusOption(tabStop.value)
+    }
+  }
   const { [id]: _, ...rest } = drafts.value
   drafts.value = rest
+  delete failures.value[id]
   if (cursor.value && items.value.length < 10 && !loading.value) load(true)
   countPending()
 }
@@ -110,14 +165,15 @@ async function decide(action: 'approve' | 'dismiss') {
   const item = selected.value
   if (!item || !draft.value || busy.value) return
   const { cardId, grade, note } = draft.value
-  errors.value = []
-  problem.value = null
+  delete failures.value[item.id]
   notice.value = null
   if (action === 'approve' && (!cardId || !grade)) {
-    if (!cardId) errors.value.push({ field: 'cardId', code: 'MISSING_VALUE', value: null })
-    if (!grade) errors.value.push({ field: 'grade', code: 'MISSING_VALUE', value: null })
-    const group = document.querySelector(cardId ? '[aria-labelledby="f-r-grade-label"]' : '[aria-labelledby="f-r-card-label"]')
-    group?.querySelector<HTMLElement>('input')?.focus()
+    const missing: FieldError[] = []
+    if (!cardId) missing.push({ field: 'cardId', code: 'MISSING_VALUE', value: null })
+    if (!grade) missing.push({ field: 'grade', code: 'MISSING_VALUE', value: null })
+    failures.value[item.id] = { errors: missing, problem: null }
+    await nextTick()
+    itemEl.value?.focusFailure()
     return
   }
   busy.value = true
@@ -133,19 +189,36 @@ async function decide(action: 'approve' | 'dismiss') {
   if (code === 'ALREADY_RESOLVED' || status === 404) {
     notice.value = { kind: 'bad', text: `待審 #${item.id} 已經處理過了，可能是在另一個分頁。你剛才的決定沒有寫入。` }
     await next(item.id)
+    return
   }
-  else if (code === 'DUPLICATE_LISTING') {
+  let fields: FieldError[] = []
+  let text: string | null = null
+  if (code === 'DUPLICATE_LISTING') {
     const saleId = (details[0] as { saleId?: string | null } | undefined)?.saleId
-    problem.value = `沒有收錄：這個商品編號已經有成交${saleId ? ` #${saleId}` : ''}，同一筆不能計入兩次。確認是同一筆的話，按「略過」。`
+    text = `沒有收錄：這個商品編號已經有成交${saleId ? ` #${saleId}` : ''}，同一筆不能計入兩次。確認是同一筆的話，按「略過」。`
   }
-  else if (code === 'VALIDATION_FAILED') errors.value = details as FieldError[]
-  else problem.value = failureText(answer.error)
+  else if (code === 'VALIDATION_FAILED') {
+    fields = details as FieldError[]
+    // A field this form does not have would otherwise fail without a word.
+    if (!fields.some((e) => ['cardId', 'grade', 'note'].includes(e.field))) text = failureText(answer.error)
+  }
+  else text = failureText(answer.error)
+  failures.value[item.id] = { errors: fields, problem: text }
+  await nextTick()
+  if (selectedId.value === item.id) itemEl.value?.focusFailure()
+  else {
+    const why = text ?? fields.map((e) => fieldErrorText(e)).join('、')
+    notice.value = { kind: 'bad', text: `待審 #${item.id} 沒有${action === 'approve' ? '核准' : '略過'}。${why}`, back: item.id }
+    if (document.activeElement === document.body) focusOption(tabStop.value)
+  }
 }
 
-// The queue is one tab stop: arrow keys move through it and open each item beside it.
+// The queue is one tab stop. Beside the content the arrow keys also open each item; on a phone they
+// only move, and Enter opens.
 async function onListKey(event: KeyboardEvent) {
   const last = items.value.length - 1
-  const at = { ArrowDown: Math.min(position.value + 1, last), ArrowUp: Math.max(position.value - 1, 0), Home: 0, End: last }[event.key]
+  const from = items.value.findIndex((i) => i.id === tabStop.value)
+  const at = { ArrowDown: Math.min(from + 1, last), ArrowUp: Math.max(from - 1, 0), Home: 0, End: last }[event.key]
   if (at === undefined) {
     if (event.key === 'Enter' && selected.value) {
       event.preventDefault()
@@ -154,10 +227,11 @@ async function onListKey(event: KeyboardEvent) {
     return
   }
   event.preventDefault()
-  if (!isWide()) return
-  selectedId.value = items.value[at]?.id ?? null
+  const id = items.value[at]?.id ?? null
+  focusId.value = id
+  if (isWide()) selectedId.value = id
   await nextTick()
-  listEl.value?.querySelector<HTMLElement>('[aria-selected=true]')?.focus()
+  focusOption(id)
 }
 function onListClick(id: string) {
   if (isWide()) selectedId.value = id
@@ -167,10 +241,10 @@ async function backToList() {
   const id = selectedId.value
   selectedId.value = null
   await nextTick()
-  listEl.value?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus()
+  focusOption(id)
 }
 
-load()
+load().then(openWanted)
 </script>
 
 <template>
@@ -196,7 +270,7 @@ load()
     </div>
 
     <div class="ad-live" role="status">
-      <p v-if="notice" class="ad-box" :class="notice.kind"><AppIcon :name="notice.kind === 'ok' ? 'check' : 'warn'" /><span>{{ notice.text }}<template v-if="filters.status === 'pending' && total">還有 {{ total }} 筆。</template></span></p>
+      <p v-if="notice" class="ad-box" :class="notice.kind"><AppIcon :name="notice.kind === 'ok' ? 'check' : 'warn'" /><span>{{ notice.text }}<template v-if="!notice.back && filters.status === 'pending' && total">還有 {{ total }} 筆。</template></span><button v-if="notice.back && items.some((i) => i.id === notice?.back)" type="button" class="btn" @click="show(notice.back)">回到那一筆</button></p>
     </div>
     <AdminFailure v-if="error" what="待審清單" :error="error" @retry="load()" />
     <LoadingRows v-if="loading && !loaded" />
@@ -214,12 +288,13 @@ load()
         <p class="sub ad-count">共 {{ total }} 筆，舊的在前</p>
         <ul ref="listEl" role="listbox" aria-label="待審項目" @keydown="onListKey">
           <li
-            v-for="(item, i) in items"
+            v-for="item in items"
             :key="item.id"
             :data-id="item.id"
             role="option"
             :aria-selected="item.id === selectedId"
-            :tabindex="item.id === selectedId || (position < 0 && i === 0) ? 0 : -1"
+            :tabindex="item.id === tabStop ? 0 : -1"
+            @focus="focusId = item.id"
             @click="onListClick(item.id)"
             @keydown.enter="isWide() || (show(item.id), $event.stopPropagation())"
           >

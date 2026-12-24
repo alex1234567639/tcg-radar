@@ -10,7 +10,8 @@
 .adm .ad-none{padding:12px 0}
 .ad-more{margin-top:16px}
 .ad-real{display:inline-block;border:1px solid var(--c-line-strong);font-size:var(--t-12);font-weight:var(--w-bold);padding:1px 5px;white-space:nowrap;line-height:1.4}
-.ad-tap{display:inline-flex;align-items:center;gap:6px;min-height:44px;overflow-wrap:anywhere}
+.ad-tap{display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;overflow-wrap:anywhere}
+.ad-go{margin-left:8px}
 
 /* frame */
 .ad-site{background:var(--c-tray);font-size:var(--t-13);line-height:1.4}
@@ -20,7 +21,7 @@
 .ad-who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .adm .top .wrap{flex-wrap:wrap;height:auto;padding-top:6px;gap:0 8px}
 .ad-nav{order:1;flex:0 0 100%;display:flex;justify-content:space-between}
-.ad-nav a{min-height:44px;display:flex;align-items:center;gap:6px;padding:0 4px;font-weight:var(--w-medium);white-space:nowrap}
+.ad-nav a{min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 4px;font-weight:var(--w-medium);white-space:nowrap}
 .ad-nav a[aria-current]{box-shadow:inset 0 -3px 0 var(--c-brand);font-weight:var(--w-bold)}
 .ad-n{background:var(--c-ink);color:#fff;font-size:var(--t-12);font-weight:var(--w-bold);line-height:1.4;padding:1px 6px;border-radius:2px}
 .ad-expired{position:sticky;top:0;z-index:5;background:var(--c-warn-bg);color:var(--c-warn-ink);border-bottom:2px solid var(--c-warn-ink)}
@@ -191,7 +192,6 @@ html:has(.ad-decide){scroll-padding-bottom:150px}
 .ad-main{padding-top:28px;padding-bottom:80px}
 .ad-t .ad-k{display:none}
 .adm .ad-t td{padding-top:8px;padding-bottom:8px}
-.adm .ad-t .ad-tap{min-height:36px}
 .adm .top .wrap{height:68px;padding-top:0;flex-wrap:nowrap;gap:12px}
 .adm .brand{margin-right:20px}
 .ad-nav{order:0;flex:1;justify-content:start;gap:4px}
@@ -215,7 +215,6 @@ html:has(.ad-decide){scroll-padding-bottom:150px}
 .ad-facts{grid-template-columns:auto auto auto minmax(0,1fr);gap:0 28px;border-bottom:1px solid var(--c-line)}
 .ad-facts>div{border-bottom:0}
 .ad-facts .wide{border-top:1px solid var(--c-line)}
-.adm .ad-facts .ad-tap{min-height:0}
 .ad-decide{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 20px}
 .ad-decide .ad-box{grid-column:1/-1}
 .ad-btns .pri{flex:none}

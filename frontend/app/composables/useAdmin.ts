@@ -57,6 +57,14 @@ export function useAdminApi() {
   return { call, identify, countPending }
 }
 
+/** For messages about a write that an ended session stopped. */
+export function onRelogin(done: () => void) {
+  const session = useAdminSession()
+  watch(() => session.value.expired, (expired) => {
+    if (!expired) done()
+  })
+}
+
 /** Client-side GET that keeps the last good answer while the next one loads or fails. */
 export function useAdminGet<T>(path: MaybeRefOrGetter<string>) {
   const { call } = useAdminApi()
