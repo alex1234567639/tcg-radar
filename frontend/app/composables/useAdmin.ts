@@ -108,6 +108,10 @@ export const useCardListAddress = () => useState('adminCardList', () => '/admin/
 /** Said once on the card list, about something done on the page before. */
 export const useCardFlash = () => useState<string | null>('adminCardFlash', () => null)
 
+/** The same two for the list of sales. */
+export const useSaleListAddress = () => useState('adminSaleList', () => '/admin/sales')
+export const useSaleFlash = () => useState<string | null>('adminSaleFlash', () => null)
+
 /** Listings pasted and not sent yet. In memory only: a reload drops them. */
 export const usePasteDraft = () => useState('adminPasteDraft', emptyPasteDraft)
 export function useUnsentPaste() {

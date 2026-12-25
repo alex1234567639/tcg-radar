@@ -16,12 +16,12 @@ const isLogin = computed(() => route.value.path.replace(/\/+$/, '') === '/admin/
 // Nothing of a page is rendered, on the server or here, before the session is known to be good.
 const open = computed(() => isLogin.value || session.value.status === 'in')
 
-// Phones have room for the short names only: `less` and `more` are left out there.
+// Phones have room for the short names only: `more` is left out there.
 const nav = computed(() => [
   { to: '/admin', label: '總覽', current: route.value.path === '/admin' },
   { to: '/admin/paste', label: '貼上', more: '成交', current: route.value.path.startsWith('/admin/paste'), count: unsent.value, unit: '筆還沒送出' },
   { to: '/admin/reviews', label: '待審', current: route.value.path.startsWith('/admin/reviews'), count: session.value.pendingReviews, unit: '筆' },
-  { to: '/admin/sales/new', less: '手動', label: '新增', current: route.value.path.startsWith('/admin/sales') },
+  { to: '/admin/sales', label: '成交', current: route.value.path.startsWith('/admin/sales') },
   { to: '/admin/imports', label: 'CSV', more: ' 匯入', current: route.value.path.startsWith('/admin/imports') },
   { to: '/admin/cards', label: '卡片', current: route.value.path.startsWith('/admin/cards') },
 ])
@@ -123,7 +123,7 @@ async function logout() {
         <NuxtLink class="brand" to="/admin"><BrandMark />TCG Radar 後台</NuxtLink>
         <nav v-if="open && !isLogin" class="ad-nav" aria-label="後台">
           <NuxtLink v-for="item in nav" :key="item.to" :to="item.to" :aria-current="item.current ? 'page' : undefined">
-            <span><span v-if="item.less" class="dsk-i">{{ item.less }}</span>{{ item.label }}<span v-if="item.more" class="dsk-i">{{ item.more }}</span></span><span v-if="item.count" class="ad-n">{{ item.count }}<span class="vh"> {{ item.unit }}</span></span>
+            <span>{{ item.label }}<span v-if="item.more" class="dsk-i">{{ item.more }}</span></span><span v-if="item.count" class="ad-n">{{ item.count }}<span class="vh"> {{ item.unit }}</span></span>
           </NuxtLink>
         </nav>
         <template v-if="open && !isLogin">

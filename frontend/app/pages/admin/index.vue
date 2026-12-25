@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AdminCardListData, ImportRecord, Paged, ReviewListData } from '~/types/api'
+import type { AdminCardListData, AdminSaleListData, ImportRecord, Paged, ReviewListData } from '~/types/api'
 
 definePageMeta({ layout: 'admin', i18n: false })
 useHead({ title: '後台' })
@@ -8,6 +8,7 @@ const site = useSiteState()
 const confirm = useAdminGet<ReviewListData>('/admin/reviews?verdict=needs_review&limit=1')
 const skip = useAdminGet<ReviewListData>('/admin/reviews?verdict=rejected&limit=1')
 const imports = useAdminGet<Paged<ImportRecord>>('/admin/imports?limit=5')
+const sales = useAdminGet<AdminSaleListData>('/admin/sales')
 const cards = useAdminGet<AdminCardListData>('/admin/cards')
 const unsure = useAdminGet<AdminCardListData>('/admin/cards?missing=otherRarities')
 const unsent = useUnsentPaste()
@@ -47,6 +48,13 @@ function retryReviews() {
       <li>
         <NuxtLink to="/admin/imports">
           <b>匯入 CSV</b><span class="sub">先檢查每一列，再決定要不要寫入</span><AppIcon name="right" />
+        </NuxtLink>
+      </li>
+      <li>
+        <NuxtLink to="/admin/sales">
+          <b>成交紀錄</b><span class="sub">查、修改、刪除，標記失效的連結</span>
+          <span class="ad-big">{{ sales.data.value ? formatNumber(sales.data.value.total) : '…' }}<small> 筆</small></span>
+          <AppIcon name="right" />
         </NuxtLink>
       </li>
       <li>

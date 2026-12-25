@@ -188,6 +188,9 @@ html:has(.ad-decide){scroll-padding-bottom:150px}
 .ad-cards .rar{vertical-align:middle}
 .ad-name:hover .nm{text-decoration:underline;text-underline-offset:3px}
 .ad-num{max-width:240px}
+.ad-ti{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;overflow-wrap:anywhere;font-size:var(--t-13);color:var(--c-ink-2);font-weight:var(--w-regular);line-height:1.5}
+.ad-sales .rar{white-space:nowrap}
+.ad-sales .tag .ad-k{color:inherit}
 .ad-theirs{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--c-warn-bg);color:var(--c-warn-ink);padding:8px;font-size:var(--t-13);line-height:1.5}
 .ad-theirs p{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .ad-theirs .btn{color:var(--c-ink)}
@@ -322,6 +325,7 @@ a.ad-saved:hover .nm{text-decoration:underline;text-underline-offset:3px}
 .ad-back{display:none}
 .ad-find{grid-template-columns:minmax(0,420px) auto;justify-content:start;gap:8px 16px}
 .ad-cards tbody th{width:32%}
+.ad-sales tbody th{width:38%}
 .ad-diff .ad-line{width:64px;font-weight:var(--w-bold)}
 .ad-diff .ad-was,.ad-diff .ad-now{width:28%}
 .ad-cards+.mpgr{justify-content:center;gap:16px}

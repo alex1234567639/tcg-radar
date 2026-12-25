@@ -12,6 +12,7 @@ export const VERDICT_TEXT = { needs_review: '需要確認', rejected: '建議略
 
 export const REASON_TEXT: Record<ReasonCode | 'HELD_BY_OWNER', string> = {
   HELD_BY_OWNER: '貼上時沒有勾選收錄，所以放進待審',
+  DELETED_BY_OWNER: '收錄後由你刪除',
   NOT_ACTUALLY_GRADED: '標題寫的是「相当」「狙い」或未鑑定，不是已鑑定的卡',
   LOT: '多張、組合或整批販售',
   COUNTERFEIT_OR_REPRINT: '仿製、自製或復刻',
@@ -90,12 +91,14 @@ export const FILE_ERROR_TEXT: Record<FileErrorCode | 'INVALID_ENCODING', string>
 export const FIELD_TEXT: Record<string, string> = {
   cardId: '卡片',
   soldOn: '成交日',
+  soldOnApprox: '約略日期',
   priceJpy: '價格',
   price: '價格',
   platformId: '平台',
   platform: '平台',
   listingId: '商品編號',
   url: '網址',
+  linkStatus: '連結狀態',
   title: '標題',
   cardNumber: '卡號',
   rarity: '稀有度',

@@ -103,7 +103,7 @@ const busy = ref(false)
 const failures = ref<Record<string, { errors: FieldError[], problem: string | null }>>({})
 const errors = computed(() => failures.value[selectedId.value ?? '']?.errors ?? [])
 const problem = computed(() => failures.value[selectedId.value ?? '']?.problem ?? null)
-const notice = ref<{ kind: 'ok' | 'bad', text: string, back?: string } | null>(null)
+const notice = ref<{ kind: 'ok' | 'bad', text: string, back?: string, sale?: string } | null>(null)
 const itemEl = useTemplateRef<{ focus: () => void, focusFailure: () => void }>('itemEl')
 const emptyEl = useTemplateRef<HTMLElement>('emptyEl')
 const listEl = useTemplateRef<HTMLElement>('listEl')
@@ -181,7 +181,7 @@ async function decide(action: 'approve' | 'dismiss') {
   const answer = await call<Sale | ReviewItem>(`/admin/reviews/${item.id}/${action}`, { method: 'POST', body })
   busy.value = false
   if (answer.ok) {
-    notice.value = { kind: 'ok', text: action === 'approve' ? `待審 #${item.id} 已核准，成交 #${answer.data.id}。` : `待審 #${item.id} 已略過，紀錄還在「已略過」。` }
+    notice.value = { kind: 'ok', text: action === 'approve' ? `待審 #${item.id} 已核准。` : `待審 #${item.id} 已略過，紀錄還在「已略過」。`, sale: action === 'approve' ? answer.data.id : undefined }
     await next(item.id)
     return
   }
@@ -193,9 +193,10 @@ async function decide(action: 'approve' | 'dismiss') {
   }
   let fields: FieldError[] = []
   let text: string | null = null
+  let sale: string | undefined
   if (code === 'DUPLICATE_LISTING') {
-    const saleId = (details[0] as { saleId?: string | null } | undefined)?.saleId
-    text = `沒有收錄：這個商品編號已經有成交${saleId ? ` #${saleId}` : ''}，同一筆不能計入兩次。確認是同一筆的話，按「略過」。`
+    sale = (details[0] as { saleId?: string | null } | undefined)?.saleId ?? undefined
+    text = `沒有收錄：這個商品編號已經有成交${sale ? ` #${sale}` : ''}，同一筆不能計入兩次。確認是同一筆的話，按「略過」。`
   }
   else if (code === 'VALIDATION_FAILED') {
     fields = details as FieldError[]
@@ -208,7 +209,7 @@ async function decide(action: 'approve' | 'dismiss') {
   if (selectedId.value === item.id) itemEl.value?.focusFailure()
   else {
     const why = text ?? fields.map((e) => fieldErrorText(e)).join('、')
-    notice.value = { kind: 'bad', text: `待審 #${item.id} 沒有${action === 'approve' ? '核准' : '略過'}。${why}`, back: item.id }
+    notice.value = { kind: 'bad', text: `待審 #${item.id} 沒有${action === 'approve' ? '核准' : '略過'}。${why}`, back: item.id, sale }
     if (document.activeElement === document.body) focusOption(tabStop.value)
   }
 }
@@ -270,7 +271,7 @@ load().then(openWanted)
     </div>
 
     <div class="ad-live" role="status">
-      <p v-if="notice" class="ad-box" :class="notice.kind"><AppIcon :name="notice.kind === 'ok' ? 'check' : 'warn'" /><span>{{ notice.text }}<template v-if="!notice.back && filters.status === 'pending' && total">還有 {{ total }} 筆。</template></span><button v-if="notice.back && items.some((i) => i.id === notice?.back)" type="button" class="btn" @click="show(notice.back)">回到那一筆</button></p>
+      <p v-if="notice" class="ad-box" :class="notice.kind"><AppIcon :name="notice.kind === 'ok' ? 'check' : 'warn'" /><span>{{ notice.text }}<template v-if="!notice.back && filters.status === 'pending' && total">還有 {{ total }} 筆。</template><NuxtLink v-if="notice.sale" class="lnk ad-tap ad-go" :to="`/admin/sales/${notice.sale}`">看成交 #{{ notice.sale }}</NuxtLink></span><button v-if="notice.back && items.some((i) => i.id === notice?.back)" type="button" class="btn" @click="show(notice.back)">回到那一筆</button></p>
     </div>
     <AdminFailure v-if="error" what="待審清單" :error="error" @retry="load()" />
     <LoadingRows v-if="loading && !loaded" />
