@@ -115,11 +115,13 @@ const CATALOGUE_PAGE = /^\/(?:[a-z]{2}\/)?(?:apparels|products|trading-cards|sne
 const FLEA_MARKET = /^paypayfleamarket\.yahoo\.co\.jp$/;
 const RELATIVE_HOST = 'relative.invalid';
 
+const SELLER_PAGE = /^\/(?:seller|user\/profile|shops\/profile)\//;
+
 type LinkTarget =
   | { kind: 'listing'; platform: PastePlatform; id: string }
   /** An item we do not take. Its text must not leak into its neighbours. */
   | { kind: 'foreign'; product: string | null }
-  | { kind: 'other'; site: 'known' | 'unknown' | null };
+  | { kind: 'other'; site: 'known' | 'seller' | 'unknown' | null };
 
 function readLink(href: string): LinkTarget {
   const none: LinkTarget = { kind: 'other', site: null };
@@ -148,7 +150,7 @@ function readLink(href: string): LinkTarget {
       const product = CATALOGUE_PAGE.exec(u.pathname)?.[1];
       if (product !== undefined) return { kind: 'foreign', product };
     }
-    if (!relative) return { kind: 'other', site: 'known' };
+    if (!relative) return { kind: 'other', site: SELLER_PAGE.test(u.pathname) ? 'seller' : 'known' };
   }
   if (FLEA_MARKET.test(u.hostname) && u.pathname.startsWith('/item/')) return { kind: 'foreign', product: null };
   return { kind: 'other', site: relative ? null : 'unknown' };
@@ -299,7 +301,8 @@ function findOwners({ boxes }: Page): void {
     const { link, parent } = b;
     if (link?.kind === 'listing') b.who = b.who === null ? keyOf(link.platform, link.id) : MANY;
     else if (link?.kind === 'foreign' && !(link.product !== null && products.has(link.product))) b.who = `foreign ${foreign++}`;
-    else if (link) b.strays = true;
+    // The site's own links (seller, category) stand next to the values; only a link that leads away is an advertisement.
+    else if (link) b.strays = link.kind !== 'other' || (link.site !== 'known' && link.site !== 'seller');
     if (!parent) continue;
     parent.strays ||= b.strays;
     if (b.who !== null) parent.who = parent.who === null || parent.who === b.who ? b.who : MANY;
@@ -370,7 +373,7 @@ interface Entry extends Line {
   heading: boolean;
 }
 
-/** The lines in the box. `mixed`: an advertisement stands among them without a box of its own. */
+/** The lines in the box. `mixed`: a link to something else than the item or its seller stands among them. */
 function linesOf(frame: Box, headings: readonly string[] | null): { lines: Entry[]; mixed: boolean } {
   const lines: Entry[] = [];
   let mixed = false;
@@ -386,7 +389,7 @@ function linesOf(frame: Box, headings: readonly string[] | null): { lines: Entry
       lines.push({ ...child, inLink: top.inLink, cut: top.cut, heading: false });
       continue;
     }
-    const stray = child.who === null && child.strays;
+    const stray = child.who === null && (child.strays || child.link !== null);
     if (child.who !== null) top.cut = false;
     if (headings && top.box === frame) {
       const text = headings[top.next - 1]!;
@@ -396,7 +399,8 @@ function linesOf(frame: Box, headings: readonly string[] | null): { lines: Entry
     // What follows a link that has no box of its own may be about that link.
     if (stray && child.link) {
       top.cut = true;
-      if (child.link.kind === 'other' && child.link.site === 'unknown') mixed = true;
+      // A coupon or "more from this seller" has amounts of its own, which may stand anywhere near it.
+      if (child.link.kind === 'other' && (child.link.site === 'unknown' || child.link.site === 'known')) mixed = true;
     }
   }
   return { lines, mixed };
@@ -958,7 +962,7 @@ export function readPaste(tokens: readonly PasteToken[], options: { now: Date })
   findOwners(page);
   const links = page.boxes.flatMap((b) => b.link ?? []);
   if (!links.some((l) => l.kind === 'listing')) {
-    const isKnown = links.some((l) => (l.kind === 'foreign' ? l.product !== null : l.kind === 'other' && l.site === 'known'));
+    const isKnown = links.some((l) => (l.kind === 'foreign' ? l.product !== null : l.kind === 'other' && (l.site === 'known' || l.site === 'seller')));
     const isUnknown = links.some((l) => (l.kind === 'foreign' ? l.product === null : l.kind === 'other' && l.site === 'unknown'));
     const problem = page.size === 0 && links.length === 0 ? 'EMPTY' : isUnknown && !isKnown ? 'UNKNOWN_SITE' : 'NO_LINKS';
     return { listings: [], unreadable: 0, onSale: 0, onSaleListings: [], problem };

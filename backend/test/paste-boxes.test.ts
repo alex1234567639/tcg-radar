@@ -144,3 +144,24 @@ describe('still for sale', () => {
   });
   it('contradicts a badge', () => assert.deepEqual(inPages('¥3,000 / SOLD / 本日 23:59 終了').map((l) => [l!.priceJpy, l!.soldOn, l!.soldStated]), [[null, null, false], [null, null, false]]));
 });
+
+describe('links beside the values', () => {
+  const now = new Date('2026-12-25T05:00:00Z');
+  const page = (item: (n: number) => string) =>
+    readPaste(html(`<header><div>x</div></header><ul>${[1, 2].map((n) => `<li>${item(n)}</li>`).join('')}</ul><footer><div>x</div></footer>`), { now });
+  const mercari = (n: number, rest: string) => `<a href="https://jp.mercari.com/item/m${n}">DEMO2-JP002 レリーフ PSA10</a>${rest}<div>SOLD</div>`;
+
+  it('reads a labelled price that shares its box with the link to the seller', () => {
+    const { listings } = page((n) => `<h3><a href="https://auctions.yahoo.co.jp/jp/auction/x10000000${n}">DEMO2-JP002 レリーフ PSA10</a></h3>
+      <div><dl><dt>落札</dt><dd>101,000円</dd></dl><dl><dt>終了</dt><dd>12/24 21:35</dd></dl><a href="https://auctions.yahoo.co.jp/seller/abc">store_abc</a></div>`);
+    assert.deepEqual(listings.map((l) => [l.priceJpy, l.soldOn, l.soldStated]), [[101000, '2026-12-24', true], [101000, '2026-12-24', true]]);
+  });
+  const others = [
+    '<div><div>¥500</div><a href="https://jp.mercari.com/campaign/1">クーポン取得</a></div>',
+    '<div><div>¥9,800</div><a href="https://jp.mercari.com/search?category_id=1">この商品の相場</a></div>',
+    '<div><div>¥9,800</div><div><a href="https://jp.mercari.com/search?seller=1">出品者の他の商品</a></div></div>',
+  ];
+  for (const rest of others) {
+    it(`does not take the amount in ${rest}`, () => assert.deepEqual(page((n) => mercari(n, rest)).listings.map((l) => l.priceJpy), [null, null]));
+  }
+});
