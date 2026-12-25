@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ImportRecord, Paged, ReviewListData } from '~/types/api'
+import type { AdminCardListData, ImportRecord, Paged, ReviewListData } from '~/types/api'
 
 definePageMeta({ layout: 'admin', i18n: false })
 useHead({ title: '後台' })
@@ -8,6 +8,9 @@ const site = useSiteState()
 const confirm = useAdminGet<ReviewListData>('/admin/reviews?verdict=needs_review&limit=1')
 const skip = useAdminGet<ReviewListData>('/admin/reviews?verdict=rejected&limit=1')
 const imports = useAdminGet<Paged<ImportRecord>>('/admin/imports?limit=5')
+const cards = useAdminGet<AdminCardListData>('/admin/cards')
+const unsure = useAdminGet<AdminCardListData>('/admin/cards?missing=otherRarities')
+const cardTotal = computed(() => cards.data.value?.total ?? null)
 const total = computed(() =>
   confirm.data.value && skip.data.value ? confirm.data.value.total + skip.data.value.total : null)
 const reviewError = computed(() => confirm.error.value ?? skip.error.value)
@@ -21,6 +24,7 @@ function retryReviews() {
   <div>
     <h1>總覽</h1>
     <AdminFailure v-if="reviewError" what="待審筆數" :error="reviewError" @retry="retryReviews" />
+    <AdminFailure v-if="cards.error.value" what="卡片總數" :error="cards.error.value" @retry="cards.refresh()" />
     <ul class="ad-jobs">
       <li>
         <NuxtLink to="/admin/reviews">
@@ -39,6 +43,16 @@ function retryReviews() {
       <li>
         <NuxtLink to="/admin/sales/new">
           <b>手動新增成交</b><span class="sub">一次一筆，可以連續輸入</span><AppIcon name="right" />
+        </NuxtLink>
+      </li>
+      <li>
+        <NuxtLink to="/admin/cards">
+          <b>卡片目錄</b>
+          <span v-if="cardTotal === 0" class="sub">還是空的，先匯入卡片，成交才對得到</span>
+          <span v-else-if="unsure.data.value?.total" class="sub">{{ formatNumber(unsure.data.value.total) }} 張的其他稀有度還不確定，沒寫稀有度的成交會進待審</span>
+          <span v-else class="sub">新增、修改卡片，或用 CSV 一次匯入</span>
+          <span class="ad-big">{{ cardTotal === null ? '…' : formatNumber(cardTotal) }}<small> 張</small></span>
+          <AppIcon name="right" />
         </NuxtLink>
       </li>
     </ul>

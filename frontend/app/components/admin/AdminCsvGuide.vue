@@ -8,12 +8,7 @@ const NEED = { always: '必填', card: '四欄一起填', title: '沒填卡片�
 
 function download() {
   const text = csvTemplate(active.value[0]?.id ?? 'platform_id', site.value.today ?? '2026-01-01')
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'tcg-radar-template.csv'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadCsv('tcg-radar-template.csv', text)
 }
 </script>
 
@@ -27,17 +22,7 @@ function download() {
     </div>
     <details class="ad-det">
       <summary>各欄的寫法與平台代號<AppIcon name="down" small /></summary>
-      <table class="t ad-t ad-cols">
-        <thead><tr><th scope="col">欄位</th><th scope="col">是否必填</th><th scope="col">寫法</th><th scope="col">也可以用的欄名</th></tr></thead>
-        <tbody>
-          <tr v-for="c in CSV_COLUMNS" :key="c.column">
-            <th scope="row"><code>{{ c.names[0] }}</code></th>
-            <td class="nw">{{ NEED[c.need] }}</td>
-            <td>{{ c.format }}</td>
-            <td class="sub">{{ c.names.slice(1).join('、') }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <AdminCsvColumns :columns="CSV_COLUMNS" :need="NEED" />
       <p class="sub ad-plats">平台代號：<template v-for="p in active" :key="p.id"><code>{{ p.id }}</code>（{{ p.name }}） </template></p>
     </details>
   </section>

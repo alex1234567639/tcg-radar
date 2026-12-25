@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import type { CardSummary, SuggestionData } from '~/types/api'
 
-const props = defineProps<{ id: string, label?: string, describedby?: string, invalid?: boolean }>()
+const props = defineProps<{
+  id: string
+  label?: string
+  describedby?: string
+  invalid?: boolean
+  /** The card is known not to be listed: offer to add it, with its number when that is known. */
+  missing?: boolean
+  number?: string | null
+}>()
 const emit = defineEmits<{ pick: [card: CardSummary] }>()
 const request = useApiClient()
 
@@ -18,11 +26,12 @@ let latest = 0
 const items = computed(() => found.value?.items ?? [])
 // Two rarities under one number are easy to mix up, so say it before the choice is made.
 const twins = computed(() => new Set(items.value.map((i) => i.card.cardNumber)).size < items.value.length)
+const nothing = computed(() => found.value?.items.length === 0)
 const status = computed(() => {
-  if (!open.value) return ''
+  if (!open.value && !nothing.value) return ''
   if (failed.value) return '搜尋失敗，再打一個字重試'
   if (!found.value) return ''
-  if (items.value.length === 0) return '沒有找到。英數要打兩個字以上，也可以打卡號或日文名'
+  if (items.value.length === 0) return '沒有找到。英數要打兩個字以上，也可以打卡號或日文名。站上還沒有的話，先新增這張卡'
   const more = found.value.total - items.value.length
   return `${found.value.total} 張${more > 0 ? `，只列前 ${items.value.length} 張，再多打幾個字` : ''}${twins.value ? '。有同卡號的浮雕與雷射，看清楚右邊再選' : ''}`
 })
@@ -75,7 +84,22 @@ function onKey(event: KeyboardEvent) {
     open.value = false
   }
 }
-onBeforeUnmount(() => clearTimeout(timer))
+// The card is added in another tab. Coming back looks for it again, so it only has to be picked.
+const adding = ref(false)
+function leave() {
+  adding.value = true
+  if (!keyword.value.trim() && props.number) keyword.value = props.number
+}
+async function comeBack() {
+  if (!adding.value || document.visibilityState !== 'visible') return
+  await search()
+  if (items.value.length) adding.value = false
+}
+onMounted(() => document.addEventListener('visibilitychange', comeBack))
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  document.removeEventListener('visibilitychange', comeBack)
+})
 </script>
 
 <template>
@@ -104,7 +128,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       @focus="open = found !== null"
       @blur="open = false"
     >
-    <div v-show="open" class="ad-pop">
+    <div v-show="open || nothing" class="ad-pop" :class="{ empty: nothing }">
       <p class="sub" role="status">{{ status }}</p>
       <ul :id="listId" role="listbox" aria-label="搜尋結果">
         <li
@@ -122,5 +146,6 @@ onBeforeUnmount(() => clearTimeout(timer))
         </li>
       </ul>
     </div>
+    <AdminNewCardLink v-if="nothing || missing" :number="readCardNumber(keyword) ?? number ?? null" @click="leave" />
   </div>
 </template>

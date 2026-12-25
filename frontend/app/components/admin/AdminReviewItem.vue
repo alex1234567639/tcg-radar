@@ -19,6 +19,8 @@ const options = computed(() => {
   return [...props.item.candidates, ...draft.value.extra.filter((c) => !known.has(c.id))]
 })
 const chosen = computed(() => options.value.find((c) => c.id === draft.value.cardId) ?? null)
+// The card itself, or its other rarity, is not in the catalogue.
+const unlisted = computed(() => !chosen.value && (!options.value.length || props.item.reasons.includes('RARITY_MISMATCH')))
 const missing = computed(() => [!chosen.value && '卡片', !draft.value.grade && '分數'].filter(Boolean).join('、'))
 const link = computed(() => safeUrl(props.item.url))
 const parsed = computed(() => {
@@ -90,8 +92,8 @@ defineExpose({ focus: () => heading.value?.focus(), focusFailure })
           <label v-for="card in options" :key="card.id" class="ad-opt">
             <input v-model="draft.cardId" type="radio" name="r-card" :value="card.id"><AdminCard :card="card" />
           </label>
-          <p v-if="!options.length" class="sub">站上沒有對得到的卡，用搜尋找。</p>
-          <AdminCardPicker id="f-r-find" :label="options.length ? '找別張卡' : '找卡片'" @pick="add" />
+          <p v-if="!options.length" class="sub">站上沒有對得到的卡。用搜尋找，或先新增這張卡。</p>
+          <AdminCardPicker id="f-r-find" :label="options.length ? '找別張卡' : '找卡片'" :missing="unlisted" :number="item.parsed.cardNumber" @pick="add" />
         </div>
       </AdminField>
       <AdminField v-slot="f" label="公司與分數" name="r-grade" group :error="errorOf('grade')">

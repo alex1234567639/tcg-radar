@@ -1,8 +1,8 @@
 // Shapes from docs/API.md. Grades are tokens such as 'PSA-10' or 'ARS-10plus'.
 import type { DroppedParam, ListSort } from '#core/list-query.ts'
-import type { ReasonCode, MedianChange, Rarity, StatsPeriod, TokyoDate, GradingCompany, Grade } from '#core/types.ts'
+import type { ReasonCode, MedianChange, OtherRarities, Rarity, StatsPeriod, TokyoDate, GradingCompany, Grade } from '#core/types.ts'
 
-export type { DroppedParam, ListSort, ReasonCode, MedianChange, Rarity, StatsPeriod, TokyoDate, GradingCompany }
+export type { DroppedParam, ListSort, ReasonCode, MedianChange, OtherRarities, Rarity, StatsPeriod, TokyoDate, GradingCompany }
 
 export type GradeToken = string
 
@@ -20,6 +20,7 @@ export type ApiErrorCode =
   | 'INVALID_PARAMETER' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'CARD_NOT_FOUND' | 'NOT_FOUND'
   | 'DUPLICATE_LISTING' | 'ALREADY_RESOLVED' | 'FILE_TOO_LARGE' | 'VALIDATION_FAILED'
   | 'TOO_MANY_REQUESTS' | 'INTERNAL'
+  | 'DUPLICATE_CARD' | 'CONFIRMATION_REQUIRED' | 'CARD_HAS_SALES'
   /** Added by the frontend: no readable answer from the API. */
   | 'UNAVAILABLE'
 
@@ -223,6 +224,14 @@ export interface FieldError {
   value: unknown
 }
 
+export interface ImportRowError {
+  line: number
+  endLine: number
+  code: string
+  column: string | null
+  value: string | null
+}
+
 export interface ImportRecord {
   id: string | null
   source: string
@@ -236,7 +245,7 @@ export interface ImportRecord {
   rejectedRows: number
   errorRows: number
   /** Absent in the list endpoint. */
-  rowErrors?: { line: number, endLine: number, code: string, column: string | null, value: string | null }[]
+  rowErrors?: ImportRowError[]
   ignoredColumns: string[]
   createdAt: string
 }
@@ -275,4 +284,61 @@ export interface ReviewItem {
 
 export interface ReviewListData extends Paged<ReviewItem> {
   total: number
+}
+
+export interface AdminCard extends CardSummary {
+  setCode: string
+  aliases: string[]
+  /** What the owner chose. Null: the first character of the zh-TW name. */
+  plateGlyphOverride: string | null
+  otherRarities: OtherRarities
+  /** Demo and real sales together. */
+  saleCount: number
+}
+
+export interface AdminCardListData {
+  total: number
+  page: number
+  pageSize: number
+  pageCount: number
+  items: AdminCard[]
+}
+
+/** Body of POST and PUT /admin/cards, without `confirm`. */
+export interface AdminCardInput {
+  cardNumber: string
+  series: number
+  rarity: Rarity
+  names: LocalizedNames
+  aliases: string[]
+  plateGlyphOverride: string | null
+  otherRarities: OtherRarities
+}
+
+/** `details` of CONFIRMATION_REQUIRED. */
+export type CardConfirmation =
+  | { code: 'CHANGES_SET_SERIES', setCode: string, fromSeries: number, toSeries: number, cardCount: number }
+  | { code: 'MOVES_SALES', saleCount: number }
+
+export interface CardImportChange {
+  line: number
+  cardId: string
+  cardNumber: string
+  rarity: Rarity
+  field: string
+  from: string | null
+  to: string | null
+}
+
+export interface CardImportRecord {
+  fileName: string | null
+  dryRun: boolean
+  totalRows: number
+  createdRows: number
+  updatedRows: number
+  unchangedRows: number
+  errorRows: number
+  changes: CardImportChange[]
+  rowErrors: ImportRowError[]
+  ignoredColumns: string[]
 }

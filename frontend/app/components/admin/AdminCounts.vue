@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { ImportRecord } from '~/types/api'
 
-// Written as a sum, so that a row that went missing would show.
 const props = defineProps<{ record: ImportRecord }>()
 const parts = computed(() => [
   { op: '', label: '總列數', n: props.record.totalRows, note: '不含表頭與空白列' },
@@ -13,11 +12,5 @@ const parts = computed(() => [
 </script>
 
 <template>
-  <dl class="ad-sum">
-    <div v-for="part in parts" :key="part.label" :class="{ bad: part.bad }">
-      <dt>{{ part.label }}</dt>
-      <dd><span v-if="part.op" class="op" aria-hidden="true">{{ part.op }}</span>{{ formatNumber(part.n) }}</dd>
-      <dd class="sub">{{ part.note }}</dd>
-    </div>
-  </dl>
+  <AdminSum :parts="parts" />
 </template>

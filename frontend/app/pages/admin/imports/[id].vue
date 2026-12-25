@@ -21,7 +21,7 @@ const waiting = computed(() => (record.value ? record.value.reviewRows + record.
       <div v-if="waiting" class="ad-acts">
         <NuxtLink class="btn" :to="`/admin/reviews?importId=${record.id}`">看這次進待審的 {{ waiting }} 筆</NuxtLink>
       </div>
-      <AdminImportIssues :record="record" />
+      <AdminImportIssues :record="record" :columns="CSV_COLUMNS" again="改好後重新上傳，已收錄的列會因為商品編號重複而被擋下，不會重複計入。" />
     </template>
     <template v-else>
       <h1>匯入 #{{ id }}</h1>

@@ -83,7 +83,11 @@ export function formatTokyoTime(iso: string, today: string | null): string {
 
 const csvCell = (value: string): string => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value)
 
-/** Header plus one invented row. The BOM makes spreadsheets read it as UTF-8; the importer skips it. */
+/** The BOM makes spreadsheets read the file as UTF-8; the importers skip it. */
+export const csvText = (rows: readonly (readonly string[])[]): string =>
+  `\uFEFF${rows.map((cells) => `${cells.map(csvCell).join(',')}\r\n`).join('')}`
+
+/** Header plus one invented row. */
 export function csvTemplate(platformId: string, today: string): string {
   const example: Record<string, string> = {
     soldOn: today,
@@ -97,6 +101,5 @@ export function csvTemplate(platformId: string, today: string): string {
     grade: '10',
     title: '虛構示範，匯入前請刪掉這一列',
   }
-  const lines = [CSV_COLUMNS.map((c) => c.names[0]!), CSV_COLUMNS.map((c) => example[c.column]!)]
-  return `\uFEFF${lines.map((cells) => `${cells.map(csvCell).join(',')}\r\n`).join('')}`
+  return csvText([CSV_COLUMNS.map((c) => c.names[0]!), CSV_COLUMNS.map((c) => example[c.column]!)])
 }

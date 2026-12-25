@@ -1,6 +1,9 @@
 import type { AdminMe, ApiFailure } from '~/types/api'
 import type { ApiRequestOptions, ApiResult } from './useApi'
 
+/** The public API only reads; replacing and deleting exist in the back office alone. */
+type AdminRequestOptions = Omit<ApiRequestOptions, 'method'> & { method?: 'GET' | 'POST' | 'PUT' | 'DELETE' }
+
 export interface AdminSession {
   status: 'checking' | 'in' | 'out' | 'unconfigured' | 'unavailable'
   me: AdminMe | null
@@ -34,10 +37,10 @@ export function useAdminApi() {
     session.value.status = status === 401 ? 'out' : status === 403 ? 'unconfigured' : 'unavailable'
   }
 
-  async function call<T>(path: string, options: ApiRequestOptions = {}): Promise<ApiResult<T>> {
-    const send = () => request<T>(path, options.method === 'POST'
-      ? { ...options, headers: { ...options.headers, 'X-CSRF-Token': session.value.me?.csrfToken ?? '' } }
-      : options)
+  async function call<T>(path: string, options: AdminRequestOptions = {}): Promise<ApiResult<T>> {
+    const send = () => request<T>(path, (options.method ?? 'GET') === 'GET'
+      ? options as ApiRequestOptions
+      : { ...options as ApiRequestOptions, headers: { ...options.headers, 'X-CSRF-Token': session.value.me?.csrfToken ?? '' } })
     let answer = await send()
     if (!answer.ok && answer.error.status === 403) {
       // Signing in again in another tab replaces the token this page holds.
@@ -89,3 +92,18 @@ export function useAdminGet<T>(path: MaybeRefOrGetter<string>) {
   })
   return { data, error, pending, refresh }
 }
+
+/** Client only. Saves text as a file. */
+export function downloadCsv(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** The card list as it was last looked at, filters and page included, for the way back. */
+export const useCardListAddress = () => useState('adminCardList', () => '/admin/cards')
+/** Said once on the card list, about something done on the page before. */
+export const useCardFlash = () => useState<string | null>('adminCardFlash', () => null)

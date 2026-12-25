@@ -20,6 +20,7 @@ const nav = computed(() => [
   { to: '/admin/sales/new', label: '手動新增', current: route.value.path.startsWith('/admin/sales') },
   { to: '/admin/imports', label: 'CSV 匯入', current: route.value.path.startsWith('/admin/imports') },
   { to: '/admin/reviews', label: '待審', current: route.value.path.startsWith('/admin/reviews'), count: session.value.pendingReviews },
+  { to: '/admin/cards', label: '卡片', current: route.value.path.startsWith('/admin/cards') },
 ])
 
 watch(() => [session.value.status, isLogin.value] as const, async ([status, login]) => {

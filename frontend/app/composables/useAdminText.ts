@@ -1,9 +1,11 @@
 // All back-office copy that is keyed by an API code. No Nuxt imports, so node --test can load this file.
 import type { ApiFailure, FieldError } from '../types/api.ts'
 import type { FileErrorCode, ImportColumn, RowErrorCode } from '../../../backend/src/core/import-csv.ts'
-import type { Rarity, ReasonCode } from '../../../backend/src/core/types.ts'
+import type { OtherRarities, Rarity, ReasonCode } from '../../../backend/src/core/types.ts'
 
 export const RARITY_TEXT: Record<Rarity, string> = { relief: '浮雕', holographic: '雷射' }
+
+export const OTHER_RARITIES_TEXT: Record<OtherRarities, string> = { unknown: '不確定', exist: '還有別種', none: '確定沒有' }
 
 export const REVIEW_STATUS_TEXT = { pending: '待審', approved: '已核准', dismissed: '已略過' } as const
 export const VERDICT_TEXT = { needs_review: '需要確認', rejected: '建議略過' } as const
@@ -60,6 +62,19 @@ export const INPUT_ERROR_TEXT: Record<InputErrorCode, string> = {
   UNKNOWN_CARD: '站上沒有這張卡',
 }
 
+/** Only for cards. Codes shared with sales are in INPUT_ERROR_TEXT. */
+export const CARD_ERROR_TEXT = {
+  MISSING_NAME: '中文、日文、英文至少要填一個卡名',
+  INVALID_SERIES: '期別只有第 2 到第 7 期',
+  INVALID_GLYPH: '代表字要剛好一個字，不能是空白',
+  INVALID_OTHER_RARITIES: '其他稀有度只能填 none、exist 或 unknown',
+  OTHER_RARITY_EXISTS: '同卡號的另一種稀有度已經在目錄裡，所以只能是「還有別種」',
+  INVALID_TEXT: '太長，或有無法儲存的字元。卡名與俗稱最多 200 字，俗稱最多 20 個',
+  INVALID_VALUE: '內容不合規則',
+  SERIES_CONFLICT: '和同系列其他卡的期別不同。匯入不會改系列的期別，要改請到單張編輯',
+  DUPLICATE_CARD: '檔案裡前面已經有同卡號同稀有度的列',
+} as const
+
 export const FILE_ERROR_TEXT: Record<FileErrorCode, string> = {
   EMPTY_FILE: '檔案是空的',
   MALFORMED_HEADER: '表頭的引號不完整',
@@ -85,14 +100,21 @@ export const FIELD_TEXT: Record<string, string> = {
   isDemo: '資料種類',
   note: '附註',
   file: '檔案',
+  series: '期別',
+  otherRarities: '其他稀有度',
+  aliases: '俗稱',
+  plateGlyphOverride: '代表字',
+  'names.zh-TW': '中文名',
+  'names.ja': '日文名',
+  'names.en': '英文名',
 }
 
 export const inputErrorText = (code: string): string =>
-  (INPUT_ERROR_TEXT as Record<string, string>)[code] ?? `不合規則（${code}）`
+  ({ ...CARD_ERROR_TEXT, ...INPUT_ERROR_TEXT } as Record<string, string>)[code] ?? `不合規則（${code}）`
 
 export function fieldErrorText({ field, code }: FieldError): string {
   if (code === 'MISSING_VALUE') {
-    return ['cardId', 'grade', 'platformId', 'isDemo', 'file'].includes(field) ? `還沒選${FIELD_TEXT[field]}` : `還沒填${FIELD_TEXT[field] ?? '這一欄'}`
+    return ['cardId', 'grade', 'platformId', 'isDemo', 'file', 'rarity', 'series', 'otherRarities'].includes(field) ? `還沒選${FIELD_TEXT[field]}` : `還沒填${FIELD_TEXT[field] ?? '這一欄'}`
   }
   if (code === 'PENDING_REVIEW') return '相同的商品編號正在待審'
   // Free text has no file encoding to blame: it is too long, or holds a character that cannot be stored.
@@ -113,6 +135,10 @@ export function failureText({ code, status }: ApiFailure): string {
   return '伺服器發生錯誤。稍後再試。'
 }
 
+/** Sending a card twice cannot make two of it, so the listing number of a sale is not the thing to mention. */
+export const cardFailureText = (error: ApiFailure): string =>
+  error.code === 'UNAVAILABLE' ? '連不上伺服器，不確定有沒有寫入。連線恢復後再試一次；同一張卡不會出現兩次。' : failureText(error)
+
 /** CSV columns in template order. `names` are the headers the importer accepts; the test keeps them true. */
 export const CSV_COLUMNS: readonly { column: ImportColumn, names: readonly string[], need: 'always' | 'card' | 'title', format: string }[] = [
   { column: 'soldOn', names: ['sold_on', '成交日', '落札日'], need: 'always', format: '2026-12-23、2026/12/23 或 2026年12月23日' },
@@ -126,3 +152,23 @@ export const CSV_COLUMNS: readonly { column: ImportColumn, names: readonly strin
   { column: 'grade', names: ['grade', '分數', 'グレード'], need: 'card', format: '10、9、8.5。ARS 的 10+ 和 10 不同' },
   { column: 'title', names: ['title', '標題', 'タイトル'], need: 'title', format: '平台上的原標題' },
 ]
+
+export const CARD_CSV_COLUMNS = [
+  { column: 'cardNumber', names: ['card_number', '卡號', 'カード番号'], need: 'always', format: '例：DEMO2-JP001。全形和小寫會自動改成標準寫法' },
+  { column: 'rarity', names: ['rarity', '稀有度', 'レアリティ'], need: 'always', format: '浮雕、relief 或 雷射、holographic' },
+  { column: 'series', names: ['series', '期別', '期'], need: 'newSet', format: '2 到 7 的數字' },
+  { column: 'names.zh-TW', names: ['name_zh', '中文名', '繁中卡名'], need: 'newCard', format: '繁體中文卡名，200 字以內' },
+  { column: 'names.ja', names: ['name_ja', '日文名'], need: 'newCard', format: '日文卡名，200 字以內' },
+  { column: 'names.en', names: ['name_en', '英文名'], need: 'newCard', format: '英文卡名，200 字以內' },
+  { column: 'aliases', names: ['aliases', '俗稱'], need: 'never', format: '最多 20 個，用 | 分隔。有填就整組取代原本的' },
+  { column: 'plateGlyphOverride', names: ['plate_glyph', '代表字'], need: 'never', format: '一個字。不填就用中文名第一個字' },
+  { column: 'otherRarities', names: ['other_rarities', '其他稀有度'], need: 'never', format: 'none 確定沒有、exist 還有別種、unknown 不確定' },
+] as const
+
+/** What `changes[].from` and `.to` read like. */
+export function cardValueText(field: string, value: string | null): string {
+  if (!value) return '空白'
+  if (field === 'aliases') return value.split('|').join('、')
+  if (field === 'otherRarities') return (OTHER_RARITIES_TEXT as Record<string, string>)[value] ?? value
+  return value
+}
