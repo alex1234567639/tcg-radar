@@ -396,7 +396,7 @@
 - 整張取代，每欄都要送。201／200 回傳 `AdminCard`。
 - `version` 只有 `PUT` 要送，是載入時拿到的值。卡片在那之後被改過就回 409 `CARD_CHANGED`，`details` 為 `[{ "card": "AdminCard（目前內容）" }]`，什麼都不寫入。
 - 三個語系至少要有一個卡名。卡號接受全形、小寫，存成標準寫法；沒寫 `JP` 的卡號照原樣保存（早期卡號本來就沒有）。
-- 422 的 `details` 每項為 `{ "field", "code", "value" }`。`field` 是 `cardNumber`、`series`、`rarity`、`names.zh-TW`、`names.ja`、`names.en`、`aliases`、`plateGlyphOverride`、`otherRarities`、`confirm`；`code` 是 `MISSING_VALUE`、`MISSING_NAME`、`INVALID_CARD_NUMBER`、`INVALID_SERIES`、`INVALID_RARITY`、`INVALID_GLYPH`、`INVALID_OTHER_RARITIES`、`OTHER_RARITY_EXISTS`、`INVALID_TEXT`（含控制字元或太長：卡名與俗稱 200 字，俗稱最多 20 個）、`INVALID_VALUE`。
+- 422 的 `details` 每項為 `{ "field", "code", "value" }`。`field` 是 `cardNumber`、`series`、`rarity`、`names.zh-TW`、`names.ja`、`names.en`、`aliases`、`plateGlyphOverride`、`otherRarities`、`version`、`confirm`；`code` 是 `MISSING_VALUE`、`MISSING_NAME`、`INVALID_CARD_NUMBER`、`INVALID_SERIES`、`INVALID_RARITY`、`INVALID_GLYPH`、`INVALID_OTHER_RARITIES`、`OTHER_RARITY_EXISTS`、`INVALID_TEXT`（含控制字元或太長：卡名與俗稱 200 字，俗稱最多 20 個）、`INVALID_VALUE`。
 - 卡號與稀有度已存在：409 `DUPLICATE_CARD`，`details` 為 `[{ "cardId": "12" }]`。
 - 會影響其他資料的修改要再確認一次：409 `CONFIRMATION_REQUIRED`，什麼都不寫入。把 `details` 原樣放進 `confirm` 重送才會執行；內容和當下的情況不同（例如張數變了）就再回一次 409。
   - `CHANGES_SET_SERIES`：`{ "code", "setCode", "fromSeries", "toSeries", "cardCount" }`，同系列其他 `cardCount` 張卡的期別會一起改。系列底下沒有其他卡時直接改，不必確認。

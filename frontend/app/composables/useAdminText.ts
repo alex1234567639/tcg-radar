@@ -75,7 +75,8 @@ export const CARD_ERROR_TEXT = {
   DUPLICATE_CARD: '檔案裡前面已經有同卡號同稀有度的列',
 } as const
 
-export const FILE_ERROR_TEXT: Record<FileErrorCode, string> = {
+export const FILE_ERROR_TEXT: Record<FileErrorCode | 'INVALID_ENCODING', string> = {
+  INVALID_ENCODING: '檔案不是 UTF-8，讀不出欄名。用 Excel 的話，請「另存新檔」，格式選「CSV UTF-8（逗號分隔）」',
   EMPTY_FILE: '檔案是空的',
   MALFORMED_HEADER: '表頭的引號不完整',
   MISSING_COLUMN: '缺少必填欄位',

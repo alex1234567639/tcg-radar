@@ -61,6 +61,8 @@ psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql
 成交 CSV 必填欄位：`sold_on`、`price_jpy`、`platform`、`listing_id`、`url`。
 另外需要 `title`，或完整的 `card_number`、`rarity`、`grading_company`、`grade`。
 
+成交與卡片 CSV 都要是 UTF-8。表頭解不出來（例如 Big5、UTF-16）時整個檔案回 `INVALID_ENCODING`，不再列出缺少的欄位。
+
 ## 卡片 CSV 欄位
 
 UTF-8，第一列是欄名，不分大小寫與欄位順序。必填欄只有 `card_number`、`rarity`；其他欄可以整欄不放，效果同空白。端點見 `../docs/API.md`「卡片 CSV」。

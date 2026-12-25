@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { CardSummary, FieldError, ReviewItem } from '~/types/api'
+import type { CardSummary, FieldError, ReviewItem, SuggestionData } from '~/types/api'
 
 export interface ReviewDraft {
   /** Cards found by search, added to the candidates of the card number. */
@@ -19,8 +19,17 @@ const options = computed(() => {
   return [...props.item.candidates, ...draft.value.extra.filter((c) => !known.has(c.id))]
 })
 const chosen = computed(() => options.value.find((c) => c.id === draft.value.cardId) ?? null)
+// The reasons are those of the import. These are the cards they miss that have been added since.
+const addedSince = computed(() => {
+  const { cardNumber, rarity } = props.item.parsed
+  if (!cardNumber) return []
+  const near = options.value.filter((c) => sameNumber(c.cardNumber, cardNumber))
+  if (props.item.reasons.includes('CARD_NUMBER_UNKNOWN')) return near
+  return props.item.reasons.includes('RARITY_MISMATCH') ? near.filter((c) => c.rarity === rarity) : []
+})
 // The card itself, or its other rarity, is not in the catalogue.
-const unlisted = computed(() => !chosen.value && (!options.value.length || props.item.reasons.includes('RARITY_MISMATCH')))
+const unlisted = computed(() => !chosen.value && !addedSince.value.length
+  && (!options.value.length || props.item.reasons.includes('RARITY_MISMATCH')))
 const missing = computed(() => [!chosen.value && '卡片', !draft.value.grade && '分數'].filter(Boolean).join('、'))
 const link = computed(() => safeUrl(props.item.url))
 const parsed = computed(() => {
@@ -36,6 +45,24 @@ const errorOf = (field: string) => {
   const found = props.errors.find((e) => e.field === field)
   return found ? fieldErrorText(found) : null
 }
+
+/** Offers cards of the number read from the title, without choosing one. */
+function offer(cards: CardSummary[]): boolean {
+  const { cardNumber } = props.item.parsed
+  const fitting = cardNumber ? cards.filter((c) => sameNumber(c.cardNumber, cardNumber)) : cards
+  for (const card of fitting) {
+    if (!options.value.some((c) => c.id === card.id)) draft.value.extra.push(card)
+  }
+  return fitting.length > 0
+}
+// The card may have been added since the list was read, from this item or from anywhere else.
+const request = useApiClient()
+onMounted(async () => {
+  const { cardNumber } = props.item.parsed
+  if (props.item.status !== 'pending' || !cardNumber || !unlisted.value) return
+  const answer = await request<SuggestionData>(`/search/suggestions?q=${encodeURIComponent(numberQuery(cardNumber))}`)
+  if (answer.ok) offer(answer.data.items.map((i) => i.card))
+})
 
 function add(card: CardSummary) {
   if (!options.value.some((c) => c.id === card.id)) draft.value.extra.push(card)
@@ -77,6 +104,7 @@ defineExpose({ focus: () => heading.value?.focus(), focusFailure })
       <div>
         <h3>為什麼要審</h3>
         <ul class="ad-list"><li v-for="r in item.reasons" :key="r">{{ REASON_TEXT[r] ?? r }}</li></ul>
+        <p v-if="item.status === 'pending' && addedSince.length" class="ad-since">這是匯入當時的原因。目錄裡現在已經有 {{ addedSince.map((c) => `${c.cardNumber} ${RARITY_TEXT[c.rarity]}`).join('、') }}，請在下面選。</p>
       </div>
       <div>
         <h3>從標題讀到的</h3>
@@ -93,7 +121,7 @@ defineExpose({ focus: () => heading.value?.focus(), focusFailure })
             <input v-model="draft.cardId" type="radio" name="r-card" :value="card.id"><AdminCard :card="card" />
           </label>
           <p v-if="!options.length" class="sub">站上沒有對得到的卡。用搜尋找，或先新增這張卡。</p>
-          <AdminCardPicker id="f-r-find" :label="options.length ? '找別張卡' : '找卡片'" :missing="unlisted" :number="item.parsed.cardNumber" @pick="add" />
+          <AdminCardPicker id="f-r-find" :label="options.length ? '找別張卡' : '找卡片'" :missing="unlisted" :number="item.parsed.cardNumber" :known="options.map((c) => c.id)" :take="offer" @pick="add" />
         </div>
       </AdminField>
       <AdminField v-slot="f" label="公司與分數" name="r-grade" group :error="errorOf('grade')">

@@ -49,6 +49,7 @@ export async function readMultipart(request: FastifyRequest, textFields: readonl
   if (!file) errors.push(fieldError('file', 'MISSING_VALUE', null));
   return {
     flag,
+    value: (name: string) => fields.get(name) ?? null,
     errors,
     // Bytes that are not UTF-8 become U+FFFD, which the importers report as INVALID_ENCODING for that
     // row. NUL, which PostgreSQL cannot store, is treated the same way.

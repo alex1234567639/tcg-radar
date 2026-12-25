@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MAX_CARD_TEXT_LENGTH, planCardImport } from '../../backend/src/core/import-cards.ts'
 import {
-  addAliases, cardCsvTemplate, cardToForm, changedFields, checkCard, defaultGlyph, emptyCardForm, missingNames, newCardLink,
+  addAliases, cardCsvTemplate, cardToForm, changedFields, checkCard, defaultGlyph, dropStaleSeries, emptyCardForm, fillSeries,
+  mergeCard, missingNames, missingPrint, newCardLink, numberQuery, typedSetCode,
   numberPrefix, readCardNumber, sameNumber, shownGlyph, type CardForm,
 } from '../app/composables/useAdminCard.ts'
 import { CARD_CSV_COLUMNS, cardValueText, fieldErrorText, inputErrorText } from '../app/composables/useAdminText.ts'
@@ -11,7 +12,7 @@ import type { AdminCard } from '../app/types/api.ts'
 const card: AdminCard = {
   id: '12', cardNumber: 'DEMO2-JP001', setCode: 'DEMO2', series: 2, rarity: 'relief',
   names: { 'zh-TW': '虛構龍', ja: '架空竜', en: null }, aliases: ['小龍'],
-  plateGlyph: '虛', plateGlyphOverride: null, otherRarities: 'unknown', image: null, saleCount: 0,
+  plateGlyph: '虛', plateGlyphOverride: null, otherRarities: 'unknown', image: null, saleCount: 0, version: 'v1',
 }
 const form = (change: Partial<CardForm> = {}): CardForm => ({ ...cardToForm(card), ...change })
 const codes = (change: Partial<CardForm>) => checkCard(form(change)).errors.map((e) => `${e.field}:${e.code}`)
@@ -99,4 +100,52 @@ test('values before and after a change are readable', () => {
   assert.equal(cardValueText('names.en', null), '空白')
   assert.equal(cardValueText('aliases', '甲|乙'), '甲、乙')
   assert.equal(cardValueText('otherRarities', 'exist'), '還有別種')
+})
+
+test('a change made elsewhere: untouched fields follow it, edited ones stay, both-sided ones are told', () => {
+  const current: AdminCard = { ...card, names: { 'zh-TW': '新名', ja: '新日名', en: 'New' }, aliases: ['小龍', '新俗稱'], version: 'v2' }
+  const mine = form({ ja: '我的日名', en: 'New', glyph: '龍' })
+  const merged = mergeCard(mine, card, current)
+  assert.deepEqual(merged.conflicts, ['ja'])
+  assert.deepEqual([merged.form.zh, merged.form.ja, merged.form.en, merged.form.glyph, merged.form.aliases], ['新名', '我的日名', 'New', '龍', ['小龍', '新俗稱']])
+  assert.deepEqual(changedFields(merged.form, current), ['日文名', '代表字'])
+  // Nothing typed: nothing counts as changed.
+  assert.deepEqual(changedFields(mergeCard(form(), card, current).form, current), [])
+  // A nickname still in the box is an edit.
+  assert.deepEqual(mergeCard(form({ aliasText: '阿龍' }), card, current).conflicts, ['aliases'])
+  // A new series of the set follows, unless the card is on its way to another set.
+  const later: AdminCard = { ...card, series: 4, version: 'v3' }
+  assert.equal(mergeCard(form(), card, later).form.series, 4)
+  assert.equal(mergeCard(form({ cardNumber: 'DEMO3-JP001' }), card, later).form.series, 2)
+})
+
+test('a series that was not picked by hand does not follow the number to another set', () => {
+  assert.equal(typedSetCode('DEMO2-J'), 'DEMO2')
+  assert.equal(typedSetCode('demo2－jp001'), 'DEMO2')
+  assert.equal(typedSetCode('DEMO'), null)
+  const draft = emptyCardForm({ cardNumber: 'DEMO2-JP', series: 2, seriesFrom: 'DEMO2' })
+  dropStaleSeries(draft)
+  assert.equal(draft.series, 2)
+  draft.cardNumber = 'NEW1-JP'
+  dropStaleSeries(draft)
+  assert.equal(draft.series, null)
+  fillSeries(draft, 'DEMO3', 3)
+  assert.equal(draft.series, 3)
+  fillSeries(draft, 'DEMO4', 4)
+  assert.equal(draft.series, 4)
+  const byHand = emptyCardForm({ cardNumber: 'NEW1-JP001', series: 7 })
+  fillSeries(byHand, 'NEW1', 3)
+  dropStaleSeries(byHand)
+  assert.equal(byHand.series, 7)
+})
+
+test('a row without a card says which rarity is missing', () => {
+  const plain: AdminCard = { ...card, cardNumber: 'DEMO2-001' }
+  assert.equal(numberQuery('DEMO2-JP001'), 'DEMO2-001')
+  assert.deepEqual(missingPrint('DEMO2-JP001', [card]), { kind: 'rarity', have: 'relief', missing: 'holographic' })
+  assert.deepEqual(missingPrint('DEMO2-001', [card]), { kind: 'rarity', have: 'relief', missing: 'holographic' })
+  assert.deepEqual(missingPrint('DEMO2-JP001', [plain]), { kind: 'spelling', cardNumber: 'DEMO2-001' })
+  assert.deepEqual(missingPrint('DEMO2-JP001', [card, { ...card, rarity: 'holographic' }]), { kind: 'listed' })
+  assert.equal(missingPrint('DEMO2-JP009', [card]), null)
+  assert.equal(newCardLink('DEMO2-JP001', 'holographic'), '/admin/cards/new?number=DEMO2-JP001&rarity=holographic')
 })

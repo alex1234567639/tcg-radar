@@ -20,7 +20,7 @@ export type ApiErrorCode =
   | 'INVALID_PARAMETER' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'CARD_NOT_FOUND' | 'NOT_FOUND'
   | 'DUPLICATE_LISTING' | 'ALREADY_RESOLVED' | 'FILE_TOO_LARGE' | 'VALIDATION_FAILED'
   | 'TOO_MANY_REQUESTS' | 'INTERNAL'
-  | 'DUPLICATE_CARD' | 'CONFIRMATION_REQUIRED' | 'CARD_HAS_SALES'
+  | 'DUPLICATE_CARD' | 'CONFIRMATION_REQUIRED' | 'CARD_HAS_SALES' | 'CARD_CHANGED' | 'PLAN_CHANGED'
   /** Added by the frontend: no readable answer from the API. */
   | 'UNAVAILABLE'
 
@@ -294,6 +294,8 @@ export interface AdminCard extends CardSummary {
   otherRarities: OtherRarities
   /** Demo and real sales together. */
   saleCount: number
+  /** Changes whenever anything that can be edited does. Sent back with PUT. */
+  version: string
 }
 
 export interface AdminCardListData {
@@ -304,7 +306,7 @@ export interface AdminCardListData {
   items: AdminCard[]
 }
 
-/** Body of POST and PUT /admin/cards, without `confirm`. */
+/** Body of POST and PUT /admin/cards, without `confirm` and `version`. */
 export interface AdminCardInput {
   cardNumber: string
   series: number
@@ -333,6 +335,8 @@ export interface CardImportChange {
 export interface CardImportRecord {
   fileName: string | null
   dryRun: boolean
+  /** What the check would write. Sent back with the import, which refuses if it no longer holds. */
+  planHash: string
   totalRows: number
   createdRows: number
   updatedRows: number

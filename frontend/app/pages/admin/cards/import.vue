@@ -7,7 +7,9 @@ useHead({ title: '匯入卡片 CSV' })
 const back = useCardListAddress()
 const { busy, checked, done, fileProblems, failure, choose, send, errorOf } = useAdminImport<CardImportRecord>({
   path: '/admin/cards/imports',
+  proof: (check) => ({ planHash: check.planHash }),
   explain: (error) => {
+    if (error.code === 'PLAN_CHANGED') return { text: '檢查之後目錄變了，還沒寫入。下面是剛才重新檢查的結果，看過再按匯入。', redo: true }
     if (error.code === 'DUPLICATE_CARD') return { text: '匯入途中目錄被改過，這次整個檔案都沒有寫入。請重新檢查一次。', recheck: true }
     if (error.status === 0) return { text: '連不上伺服器，或選好的檔案在檢查後被改過。重新選一次檔案再試；同一張卡不會出現兩次。' }
     return { text: failureText(error) }
@@ -21,6 +23,14 @@ const parts = (r: CardImportRecord) => [
   { op: '+', label: '沒有變動', n: r.unchangedRows, note: '和目錄一樣' },
   { op: '+', label: '錯誤', n: r.errorRows, note: r.errorRows ? '不寫入，見下方' : '不寫入', bad: r.errorRows > 0 },
 ]
+// Cards that no row names, changed because their other rarity is added. `changes` is cut at 1,000, and
+// then they cannot be counted.
+function linked(r: CardImportRecord): string | null {
+  const will = r.dryRun ? '會' : ''
+  if (r.changes.length >= 1000) return r.createdRows ? `改動超過 1,000 處，清單只列出一部分。可能另有卡${will}連帶改成「還有別種」，張數算不出來。` : null
+  const n = new Set(r.changes.map((c) => c.cardId)).size - r.updatedRows
+  return n > 0 ? `另有 ${formatNumber(n)} 張卡${will}連帶改成「還有別種」（新增了同卡號的另一種稀有度），不算在上面的更新數裡。` : null
+}
 const again = '改好後可以整個檔案重新上傳，已經匯入的列會算成「沒有變動」。'
 
 const NEED = { always: '必填', newSet: '新系列必填', newCard: '新卡至少填一個', never: '可不填' }
@@ -50,6 +60,7 @@ const download = () => downloadCsv('tcg-radar-cards-template.csv', cardCsvTempla
       <section v-else-if="checked" class="ad-res">
         <h2 ref="resultHeading" class="ad-h2" tabindex="-1">檢查結果 <span class="sub">還沒有寫入</span></h2>
         <AdminSum :parts="parts(checked)" />
+        <p v-if="linked(checked)" class="ad-linked">{{ linked(checked) }}</p>
         <div v-if="failure" ref="failureEl" class="ad-box bad" tabindex="-1"><AppIcon name="warn" /><p>{{ failure }}</p></div>
         <div class="ad-acts">
           <button v-if="writes" type="button" class="btn pri" :disabled="busy !== null" @click="send(false)">{{ busy === 'import' ? '匯入中…' : `匯入 ${formatNumber(writes)} 張卡` }}</button>
@@ -62,6 +73,7 @@ const download = () => downloadCsv('tcg-radar-cards-template.csv', cardCsvTempla
       <section v-else-if="done" class="ad-res">
         <h2 ref="resultHeading" class="ad-h2" tabindex="-1">已匯入 <span class="sub">{{ done.fileName }}</span></h2>
         <AdminSum :parts="parts(done)" />
+        <p v-if="linked(done)" class="ad-linked">{{ linked(done) }}</p>
         <div class="ad-acts"><NuxtLink class="btn pri" to="/admin/cards">看卡片目錄</NuxtLink></div>
         <AdminImportIssues :record="done" :columns="CARD_CSV_COLUMNS" :again="again" />
         <AdminCardChanges :record="done" />

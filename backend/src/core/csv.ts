@@ -77,7 +77,7 @@ export function* csvRecords(input: string): Generator<CsvRecord, void, undefined
 /** Accepted headers of each column; the first one names the column in error messages. */
 export type ColumnAliases<C extends string> = Readonly<Record<C, readonly string[]>>;
 
-export type FileErrorCode = 'EMPTY_FILE' | 'MALFORMED_HEADER' | 'MISSING_COLUMN' | 'DUPLICATE_COLUMN';
+export type FileErrorCode = 'EMPTY_FILE' | 'INVALID_ENCODING' | 'MALFORMED_HEADER' | 'MISSING_COLUMN' | 'DUPLICATE_COLUMN';
 
 export interface FileError {
   line: number;
@@ -149,6 +149,10 @@ function readHeader<C extends string>(record: CsvRecord, aliases: ColumnAliases<
   const positions = new Map<C, number>();
   const ignored: string[] = [];
   const errors: FileError[] = [];
+  // A file in another encoding, such as Big5: reporting its columns as missing would mislead.
+  if (record.fields.some((f) => f.includes('\uFFFD'))) {
+    return { positions, ignored, errors: [{ line: record.line, code: 'INVALID_ENCODING', column: null }] };
+  }
   if (record.error) errors.push({ line: record.line, code: 'MALFORMED_HEADER', column: null });
   record.fields.forEach((raw, i) => {
     const name = clean(raw).toLowerCase();

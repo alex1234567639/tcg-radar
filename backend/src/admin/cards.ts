@@ -1,12 +1,14 @@
 // The card catalogue. Which values a card may have is decided in core/import-cards.ts; this file holds
 // the rules that need the database.
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { addDays, toTokyoDate } from '../core/dates.ts';
 import { compareIds } from '../core/ids.ts';
 import { MAX_ROW_ERRORS } from '../core/import-csv.ts';
 import {
-  cardKey, looseCardNumber, planCardImport, readCard, setCodeOf, type CardInput,
+  cardKey, looseCardNumber, planCardImport, readCard, setCodeOf, type CardImportPlan, type CardInput,
 } from '../core/import-cards.ts';
 import type { Series } from '../core/list-query.ts';
 import { normalizeText } from '../core/normalize.ts';
@@ -32,9 +34,18 @@ interface AdminCard extends CardInput {
   plateGlyph: string | null;
   image: { url: string; source: string; sourceUrl: string | null } | null;
   saleCount: number;
+  version: string;
 }
 
 type Db = Pool | PoolClient;
+
+const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/** What can be edited, in a fixed order. Nicknames keep their order: a change of it counts too. */
+const content = (c: CardInput) => [
+  c.cardNumber, c.series, c.rarity, c.names['zh-TW'], c.names.ja, c.names.en, c.aliases, c.plateGlyphOverride,
+  c.otherRarities,
+];
 
 /** Cards with everything but their sale count. `numberPrefix` narrows to one set code. */
 async function loadCards(db: Db, filter: { id?: string; numberPrefix?: string } = {}): Promise<AdminCard[]> {
@@ -50,25 +61,29 @@ async function loadCards(db: Db, filter: { id?: string; numberPrefix?: string } 
        LEFT JOIN card_names en ON en.card_print_id = c.id AND en.locale = 'en'
        LEFT JOIN public_card_images i ON i.card_print_id = c.id
       WHERE c.game = 'yugioh' AND ($1::bigint IS NULL OR c.id = $1)
-        AND ($2::text IS NULL OR starts_with(c.card_number, $2 || '-'))`,
+        AND ($2::text IS NULL OR starts_with(c.card_number, $2 || '-'))
+      ORDER BY c.id`,
     [filter.id ?? null, filter.numberPrefix ?? null],
   );
-  return rows.map((r) => ({
-    id: r.id,
-    cardNumber: r.card_number,
-    setCode: r.code,
-    series: r.era,
-    rarity: r.rarity,
-    names: { 'zh-TW': r.zh, ja: r.ja, en: r.en },
-    aliases: r.aliases,
-    plateGlyph: r.glyph,
-    plateGlyphOverride: r.plate_glyph,
-    otherRarities: r.other_rarities,
-    image: r.storage_key === null
-      ? null
-      : { url: `/media/${r.storage_key}`, source: r.source, sourceUrl: r.source_url },
-    saleCount: 0,
-  }));
+  return rows.map((r) => {
+    const card: Omit<AdminCard, 'version'> = {
+      id: r.id,
+      cardNumber: r.card_number,
+      setCode: r.code,
+      series: r.era,
+      rarity: r.rarity,
+      names: { 'zh-TW': r.zh, ja: r.ja, en: r.en },
+      aliases: r.aliases,
+      plateGlyph: r.glyph,
+      plateGlyphOverride: r.plate_glyph,
+      otherRarities: r.other_rarities,
+      image: r.storage_key === null
+        ? null
+        : { url: `/media/${r.storage_key}`, source: r.source, sourceUrl: r.source_url },
+      saleCount: 0,
+    };
+    return { ...card, version: digest(content(card)) };
+  });
 }
 
 /** Demo and real sales together: either kind keeps a card from being deleted or moved. */
@@ -183,7 +198,7 @@ async function markOtherRarities(db: PoolClient, ids: readonly string[]): Promis
 
 // ---------- one card ----------
 
-function readBody(raw: unknown): { card: CardInput; confirm: readonly unknown[] } {
+function readBody(raw: unknown, isUpdate: boolean) {
   // Deeply nested JSON parses but overflows the stack when an error message writes it back. No field
   // takes such a value, so an empty object stands in and is reported as invalid.
   const body = Object.fromEntries(Object.entries(objectBody(raw)).map(([key, value]) => {
@@ -199,16 +214,29 @@ function readBody(raw: unknown): { card: CardInput; confirm: readonly unknown[] 
   const confirm = body.confirm === undefined ? [] : body.confirm;
   if (!Array.isArray(confirm)) found.push(fieldError('confirm', 'INVALID_VALUE', confirm));
   else {
-    const unknown = confirm.findIndex((code) => !CONFIRMATIONS.includes(code));
+    const unknown = confirm.findIndex((item) =>
+      typeof item !== 'object' || item === null || !CONFIRMATIONS.includes((item as { code?: unknown }).code as string));
     if (unknown >= 0) found.push(fieldError('confirm', 'INVALID_VALUE', confirm[unknown]));
   }
+  // A new card has no earlier content to be out of date.
+  const version = isUpdate ? body.version : null;
+  if (isUpdate && (version === undefined || version === null || version === '')) {
+    found.push(fieldError('version', 'MISSING_VALUE', version));
+  } else if (isUpdate && typeof version !== 'string') {
+    found.push(fieldError('version', 'INVALID_VALUE', version));
+  }
   if (found.length > 0 || !card) throw invalid(found);
-  return { card, confirm: confirm as unknown[] };
+  return { card, confirm: confirm as unknown[], version: version as string | null };
 }
 
-/** Creates a card (`id` null) or replaces one. */
-async function saveCard(db: PoolClient, id: string | null, card: CardInput, confirm: readonly unknown[]) {
+const label = (id: string, card: CardInput) => `card:${id} ${card.cardNumber} ${card.rarity}`;
+
+/** Creates a card (`id` null) or replaces one. Returns its id and what the audit log should say. */
+async function saveCard(db: PoolClient, id: string | null, { card, confirm, version }: ReturnType<typeof readBody>) {
   const current = id === null ? null : await readAdminCard(db, id);
+  if (current && current.version !== version) {
+    throw new ApiError('CARD_CHANGED', 'The card was changed after it was loaded', [{ card: current }]);
+  }
   const code = setCodeOf(card.cardNumber);
   // One set code holds every card that can share this number.
   const others = (await loadCards(db, { numberPrefix: code })).filter((c) => c.id !== current?.id);
@@ -237,22 +265,31 @@ async function saveCard(db: PoolClient, id: string | null, card: CardInput, conf
     [code, current?.id ?? null],
   );
   const set = rows[0];
-  if (set && set.n > 0 && set.era !== card.series) {
+  const changesSet = set !== undefined && set.n > 0 && set.era !== card.series;
+  if (changesSet) {
     needed.push({
       code: 'CHANGES_SET_SERIES', setCode: code, fromSeries: set.era, toSeries: card.series, cardCount: set.n,
     });
   }
-  if (current && current.saleCount > 0 &&
-      (current.cardNumber !== card.cardNumber || current.rarity !== card.rarity)) {
+  const renamed = current !== null && (current.cardNumber !== card.cardNumber || current.rarity !== card.rarity);
+  if (renamed && current.saleCount > 0) {
     needed.push({ code: 'MOVES_SALES', saleCount: current.saleCount });
   }
-  if (needed.some((n) => !confirm.includes(n.code))) {
+  // Exactly what is needed now, in any order: a confirmation of other figures does not count.
+  if (confirm.length !== needed.length || !needed.every((n) => confirm.some((c) => isDeepStrictEqual(c, n)))) {
     throw new ApiError('CONFIRMATION_REQUIRED', 'This change affects other data and must be confirmed', needed);
   }
 
   const created = await writeCards(db, current ? [] : [card], current ? [{ id: current.id, card }] : []);
   await markOtherRarities(db, siblings.filter((c) => c.otherRarities !== 'exist').map((c) => c.id));
-  return current?.id ?? created[0]!;
+  const savedId = current?.id ?? created[0]!;
+
+  let target = renamed
+    ? `${label(savedId, current)} -> ${card.cardNumber} ${card.rarity}, sales moved: ${current.saleCount}`
+    : label(savedId, card);
+  if (changesSet) target += `, set ${code} series ${set.era}->${card.series} (other cards: ${set.n})`;
+  else if (current && current.series !== card.series) target += `, series ${current.series}->${card.series}`;
+  return { id: savedId, target };
 }
 
 // ---------- listing ----------
@@ -328,10 +365,26 @@ async function search(ctx: AppContext, cards: readonly AdminCard[], q: string): 
 // ---------- CSV import ----------
 
 async function readUpload(request: FastifyRequest) {
-  const form = await readMultipart(request, ['dryRun']);
+  const form = await readMultipart(request, ['dryRun', 'planHash']);
   const dryRun = form.flag('dryRun', 'false');
+  const planHash = form.value('planHash');
+  if (!dryRun && !planHash) form.errors.push(fieldError('planHash', 'MISSING_VALUE', null));
   if (form.errors.length > 0) throw invalid(form.errors);
-  return { text: form.text(), fileName: form.fileName(), dryRun };
+  return { text: form.text(), fileName: form.fileName(), dryRun, planHash };
+}
+
+/** Everything the import would do or refuse, and the old content of each card it would change. */
+function hashPlan(plan: CardImportPlan, cards: readonly AdminCard[]): string {
+  const versions = new Map(cards.map((c) => [c.id, c.version]));
+  return digest([
+    plan.totalRows,
+    plan.unchangedRows,
+    plan.failedRowCount,
+    plan.rowErrors,
+    plan.create.map(content),
+    plan.update.map((u) => [u.id, versions.get(u.id), content(u.card)]),
+    [...plan.markExist].sort(compareIds).map((id) => [id, versions.get(id)]),
+  ]);
 }
 
 async function runImport(
@@ -347,9 +400,15 @@ async function runImport(
   const plan = planCardImport(upload.text, { cards, setSeries });
   if (plan.fileErrors.length > 0) throw invalid(plan.fileErrors.slice(0, MAX_ROW_ERRORS));
 
+  const planHash = hashPlan(plan, cards);
+  if (!upload.dryRun && upload.planHash !== planHash) {
+    throw new ApiError('PLAN_CHANGED', 'The catalogue or the file changed since the check; check again');
+  }
+
   const result = {
     fileName: upload.fileName,
     dryRun: upload.dryRun,
+    planHash,
     totalRows: plan.totalRows,
     createdRows: plan.create.length,
     updatedRows: plan.update.length,
@@ -384,13 +443,13 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext): void 
   /** One write to one card: lock, change, audit and re-read in a transaction. */
   async function write(request: FastifyRequest, id: string | null) {
     const session = requireSession(request);
-    const { card, confirm } = readBody(request.body);
+    const body = readBody(request.body, id !== null);
     const saved = await transaction(ctx.adminPool, async (db) => {
       await lockSaleWrites(db);
-      const savedId = await saveCard(db, id, card, confirm);
+      const done = await saveCard(db, id, body);
       const action = id === null ? 'card.create' : 'card.update';
-      await audit(db, session.githubId, action, `card:${savedId}`, ctx.now());
-      return readAdminCard(db, savedId);
+      await audit(db, session.githubId, action, done.target, ctx.now());
+      return readAdminCard(db, done.id);
     });
     ctx.invalidateCatalogue();
     return envelope(ctx, saved);
@@ -412,7 +471,7 @@ export function registerCardRoutes(app: FastifyInstance, ctx: AppContext): void 
         if (card.saleCount > 0) throw hasSales(card.saleCount);
         // Names, nicknames and the picture record go with it.
         await db.query('DELETE FROM card_prints WHERE id = $1', [card.id]);
-        await audit(db, session.githubId, 'card.delete', `card:${card.id}`, ctx.now());
+        await audit(db, session.githubId, 'card.delete', label(card.id, card), ctx.now());
       });
     } catch (error) {
       // A writer that ignores the lock, such as a script, added a sale in between.

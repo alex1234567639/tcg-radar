@@ -188,6 +188,11 @@ html:has(.ad-decide){scroll-padding-bottom:150px}
 .ad-cards .rar{vertical-align:middle}
 .ad-name:hover .nm{text-decoration:underline;text-underline-offset:3px}
 .ad-num{max-width:240px}
+.ad-theirs{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:var(--c-warn-bg);color:var(--c-warn-ink);padding:8px;font-size:var(--t-13);line-height:1.5}
+.ad-theirs p{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.ad-theirs .btn{color:var(--c-ink)}
+.adm .ad-linked{margin-top:12px;font-weight:var(--w-bold);line-height:1.6}
+.ad-since{margin-top:8px;font-weight:var(--w-bold);line-height:1.6}
 .ad-near{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px}
 .ad-three{display:grid;grid-template-columns:repeat(3,minmax(0,160px));gap:6px}
 .ad-six{display:grid;grid-template-columns:repeat(6,minmax(0,72px));gap:6px}

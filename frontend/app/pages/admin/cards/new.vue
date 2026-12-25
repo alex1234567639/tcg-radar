@@ -12,13 +12,17 @@ const saved = useState<AdminCard[]>('adminCardSaved', () => [])
 
 // Asked for one number: start with that card, and do not mix it with what was typed for another.
 const wanted = readCardNumber(String(route.query.number ?? ''))
-if (wanted && readCardNumber(draft.value.cardNumber) !== wanted) draft.value = emptyCardForm({ cardNumber: wanted })
+const rarity = (['relief', 'holographic'] as const).find((r) => r === route.query.rarity) ?? null
+if (wanted && (readCardNumber(draft.value.cardNumber) !== wanted || (rarity && draft.value.rarity && draft.value.rarity !== rarity))) {
+  draft.value = emptyCardForm({ cardNumber: wanted, rarity })
+}
+else if (wanted && rarity) draft.value.rarity = rarity
 
 const added = ref<AdminCard | null>(null)
 async function next(card: AdminCard) {
   saved.value.unshift(card)
   added.value = card
-  draft.value = emptyCardForm({ cardNumber: numberPrefix(card.cardNumber), series: card.series })
+  draft.value = emptyCardForm({ cardNumber: numberPrefix(card.cardNumber), series: card.series, seriesFrom: card.setCode })
   await nextTick()
   const input = document.getElementById('f-cardNumber') as HTMLInputElement | null
   input?.focus()

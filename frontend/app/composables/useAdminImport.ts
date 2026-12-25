@@ -2,12 +2,15 @@ import type { ApiFailure, FieldError } from '~/types/api'
 
 export interface FileProblem { line: number, code: string, column: string | null }
 
-export interface AdminImportOptions {
+export interface AdminImportOptions<T = unknown> {
   path: string
   /** What is sent besides the file. Null: not chosen yet. */
   fields?: () => Record<string, string | null>
+  /** Sent with the import on top of `fields`: what the check answered that has to go back. */
+  proof?: (checked: T) => Record<string, string>
   /** `recheck`: the check no longer holds. After any other failure it does, and can be sent again as it is. */
-  explain: (error: ApiFailure) => { text: string, recheck?: boolean }
+  /** `redo`: check the file again at once, and show `text` beside the new result. */
+  explain: (error: ApiFailure) => { text: string, recheck?: boolean, redo?: boolean }
   /** After every attempt to write, whether or not it worked. */
   sent?: () => void
   /** After a successful write. */
@@ -15,7 +18,7 @@ export interface AdminImportOptions {
 }
 
 /** Choose a file, check it, then import exactly what was checked. Call in setup. */
-export function useAdminImport<T>({ path, fields = () => ({}), explain, sent, finished }: AdminImportOptions) {
+export function useAdminImport<T>({ path, fields = () => ({}), proof, explain, sent, finished }: AdminImportOptions<T>) {
   const { call } = useAdminApi()
   const file = shallowRef<File | null>(null)
   const busy = ref<'check' | 'import' | null>(null)
@@ -50,6 +53,7 @@ export function useAdminImport<T>({ path, fields = () => ({}), explain, sent, fi
     if (busy.value) return
     const chosen = file.value
     const sending = fields()
+    const proven = !dryRun && checked.value ? proof?.(checked.value) : undefined
     if (dryRun) reset()
     if (!chosen) errors.value.push({ field: 'file', code: 'MISSING_VALUE', value: null })
     for (const [field, value] of Object.entries(sending)) {
@@ -70,6 +74,7 @@ export function useAdminImport<T>({ path, fields = () => ({}), explain, sent, fi
     busy.value = dryRun ? 'check' : 'import'
     const body = new FormData()
     for (const [field, value] of Object.entries(sending)) body.append(field, value!)
+    for (const [field, value] of Object.entries(proven ?? {})) body.append(field, value)
     body.append('dryRun', String(dryRun))
     body.append('file', chosen)
     const answer = await call<T>(path, { method: 'POST', body })
@@ -92,9 +97,15 @@ export function useAdminImport<T>({ path, fields = () => ({}), explain, sent, fi
       errors.value = details.filter((d): d is FieldError => 'field' in d)
     }
     else {
-      const { text, recheck } = explain(answer.error)
-      if (recheck) checked.value = null
+      const { text, recheck, redo } = explain(answer.error)
+      if (recheck || redo) checked.value = null
       failure.value = text
+      if (redo) {
+        await send(true)
+        // A check that failed has said why itself.
+        if (!checked.value) return
+        failure.value = text
+      }
     }
     await nextTick()
     ;(failureEl.value ?? resultHeading.value)?.focus()

@@ -10,32 +10,69 @@ const { data: card, error, pending, refresh } = useAdminGet<AdminCard>(`/admin/c
 const name = computed(() => (card.value ? pickName(card.value.names, 'zh-TW') : null))
 useHead({ title: () => (name.value ? `編輯 ${name.value.text}` : '編輯卡片') })
 
-// Unsaved changes stay while another back-office page is looked at.
-const drafts = useState<Record<string, CardForm>>('adminCardEdits', () => ({}))
+// Unsaved changes stay while another back-office page is looked at, with the card they were made from.
+interface Edit {
+  form: CardForm
+  base: AdminCard
+  /** Changed both here and elsewhere. */
+  conflicts: CardFieldKey[]
+  /** The card changed elsewhere under unsaved changes: noticed while reading it, or while saving. */
+  merged: 'read' | 'save' | null
+}
+const drafts = useState<Record<string, Edit>>('adminCardEdits', () => ({}))
+const edit = computed(() => drafts.value[id] ?? null)
 const draft = computed({
-  get: () => drafts.value[id]!,
-  set: (form) => (drafts.value[id] = form),
+  get: () => edit.value?.form as CardForm,
+  set: (form) => (drafts.value[id]!.form = form),
 })
-const clean = () => !card.value || !drafts.value[id] || !changedFields(drafts.value[id], card.value).length
-watch(card, (now, was) => {
-  // A second reading must not undo what has been typed since the first.
-  if (now && (!drafts.value[id] || (was && !changedFields(drafts.value[id], was).length))) drafts.value[id] = cardToForm(now)
+const fresh = (now: AdminCard): Edit => ({ form: cardToForm(now), base: now, conflicts: [], merged: null })
+const dirty = () => Boolean(edit.value && changedFields(edit.value.form, edit.value.base).length)
+
+/** Takes a newer reading of the card without undoing what has been typed. */
+function adopt(now: AdminCard, how: 'read' | 'save') {
+  const was = edit.value
+  if (was && was.base.version === now.version) was.base = now
+  else if (!was || !dirty()) drafts.value[id] = fresh(now)
+  else drafts.value[id] = { ...mergeCard(was.form, was.base, now), base: now, merged: how }
+}
+watch(card, (now) => {
+  if (now) adopt(now, 'read')
 }, { flush: 'sync', immediate: true })
 onBeforeUnmount(() => {
-  if (clean()) delete drafts.value[id]
+  if (!dirty()) delete drafts.value[id]
+})
+
+const mergedEl = useTemplateRef<HTMLElement>('mergedEl')
+/** Saving was refused: the card is no longer what the changes were made from. */
+async function stale(now: AdminCard) {
+  adopt(now, 'save')
+  card.value = now
+  await nextTick()
+  mergedEl.value?.focus()
+}
+const mergedText = computed(() => {
+  const e = edit.value
+  if (!e?.merged) return null
+  const open = e.conflicts.filter((key) => !sameField(e.form, cardToForm(e.base), key))
+  return [
+    e.merged === 'save' ? '沒有儲存：這張卡在你打開之後被改過。' : '這張卡在別處改過了。',
+    '你沒改的欄位已經換成目前的內容，你改過的保留。',
+    open.length ? `兩邊都改了：${open.map((key) => FIELD_LABELS[key]).join('、')}。欄位下方寫了目前的值，請決定要用哪個。` : '',
+    dirty() ? '看過沒問題，按「儲存修改」。' : '和目前的內容已經一樣，不用儲存。',
+  ].join('')
 })
 
 const done = ref(false)
 const doneEl = useTemplateRef<HTMLElement>('doneEl')
 async function saved(now: AdminCard) {
-  drafts.value[id] = cardToForm(now)
+  drafts.value[id] = fresh(now)
   card.value = now
   done.value = true
   await nextTick()
   doneEl.value?.focus()
 }
-watch(() => card.value && !clean(), (dirty) => {
-  if (dirty) done.value = false
+watch(() => card.value && dirty(), (changed) => {
+  if (changed) done.value = false
 })
 
 // ---------- deleting ----------
@@ -78,9 +115,10 @@ async function remove() {
       <h1 class="ad-brk" :lang="name!.lang">{{ name!.text }}</h1>
       <p class="ad-by sub"><span class="nw">{{ card.cardNumber }}</span><span class="nw">第 {{ card.series }} 期</span><span class="rar" :class="card.rarity"><i />{{ RARITY_TEXT[card.rarity] }}</span></p>
       <div class="ad-split">
-        <AdminCardForm v-model:draft="draft" :card="card" @saved="saved">
+        <AdminCardForm v-model:draft="draft" :card="edit!.base" :conflicts="edit!.conflicts" @saved="saved" @stale="stale" @restored="edit!.merged = null">
           <template #notice>
-            <p v-if="done" ref="doneEl" class="ad-box ok" tabindex="-1"><AppIcon name="check" /><span>已儲存。</span></p>
+            <p v-if="mergedText" ref="mergedEl" class="ad-box" tabindex="-1"><AppIcon name="warn" /><span>{{ mergedText }}</span></p>
+            <p v-else-if="done" ref="doneEl" class="ad-box ok" tabindex="-1"><AppIcon name="check" /><span>已儲存。</span></p>
           </template>
         </AdminCardForm>
         <section class="ad-side">

@@ -9,6 +9,10 @@ const props = defineProps<{
   /** The card is known not to be listed: offer to add it, with its number when that is known. */
   missing?: boolean
   number?: string | null
+  /** Cards the form already offers, so that only a new one counts as added. */
+  known?: string[]
+  /** The form lists a newly added card itself: true when it did. */
+  take?: (cards: CardSummary[]) => boolean
 }>()
 const emit = defineEmits<{ pick: [card: CardSummary] }>()
 const request = useApiClient()
@@ -20,6 +24,7 @@ const open = ref(false)
 const active = ref(-1)
 const listId = `${props.id}-list`
 const composing = ref(false)
+const inputEl = useTemplateRef<HTMLInputElement>('inputEl')
 let timer: ReturnType<typeof setTimeout> | undefined
 let latest = 0
 
@@ -39,6 +44,7 @@ const status = computed(() => {
 function schedule() {
   clearTimeout(timer)
   latest++
+  arrived.value = false
   if (composing.value) return
   timer = setTimeout(search, 200)
 }
@@ -55,14 +61,23 @@ async function search() {
   failed.value = !answer.ok
   found.value = answer.ok ? answer.data : null
   active.value = -1
-  open.value = true
+  // The list floats over the page and closes on leaving the box: opened elsewhere, nothing would close it.
+  open.value = document.activeElement === inputEl.value
+}
+function onFocus() {
+  open.value = found.value !== null
+  arrived.value = false
+}
+function clear() {
+  keyword.value = ''
+  found.value = null
+  open.value = false
+  arrived.value = false
 }
 function pick(card: CardSummary) {
   latest++
   clearTimeout(timer)
-  keyword.value = ''
-  found.value = null
-  open.value = false
+  clear()
   emit('pick', card)
 }
 function onKey(event: KeyboardEvent) {
@@ -84,16 +99,25 @@ function onKey(event: KeyboardEvent) {
     open.value = false
   }
 }
-// The card is added in another tab. Coming back looks for it again, so it only has to be picked.
+// The card is added in another tab. Coming back looks for it again, so it only has to be picked. Focus
+// is not moved: a line says that it is there.
 const adding = ref(false)
+const arrived = ref(false)
+let before = new Set<string>()
 function leave() {
   adding.value = true
+  before = new Set([...(props.known ?? []), ...items.value.map((i) => i.card.id)])
   if (!keyword.value.trim() && props.number) keyword.value = props.number
 }
 async function comeBack() {
   if (!adding.value || document.visibilityState !== 'visible') return
   await search()
-  if (items.value.length) adding.value = false
+  const added = items.value.map((i) => i.card).filter((c) => !before.has(c.id))
+  // Not saved yet: look again next time.
+  if (!added.length) return
+  adding.value = false
+  if (props.take?.(added)) clear()
+  else arrived.value = !open.value
 }
 onMounted(() => document.addEventListener('visibilitychange', comeBack))
 onBeforeUnmount(() => {
@@ -106,6 +130,7 @@ onBeforeUnmount(() => {
   <div class="ad-pick">
     <input
       :id="id"
+      ref="inputEl"
       v-model="keyword"
       class="ad-i"
       type="text"
@@ -125,7 +150,7 @@ onBeforeUnmount(() => {
       @compositionstart="composing = true"
       @compositionend="composing = false; schedule()"
       @keydown="onKey"
-      @focus="open = found !== null"
+      @focus="onFocus"
       @blur="open = false"
     >
     <div v-show="open || nothing" class="ad-pop" :class="{ empty: nothing }">
@@ -146,6 +171,7 @@ onBeforeUnmount(() => {
         </li>
       </ul>
     </div>
+    <p v-if="arrived && !open" class="sub" role="status">找到剛新增的卡了，點上面的搜尋框挑選。</p>
     <AdminNewCardLink v-if="nothing || missing" :number="readCardNumber(keyword) ?? number ?? null" @click="leave" />
   </div>
 </template>

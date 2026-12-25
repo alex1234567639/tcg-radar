@@ -107,8 +107,22 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     ]);
     return send('POST', path, payload, { 'content-type': 'multipart/form-data; boundary=B' });
   }
-  const importCards = (rows: readonly string[], fields?: Record<string, string>) =>
-    upload('/cards/imports', [HEAD, ...rows].join('\n'), fields);
+  const checkCards = (rows: readonly string[]) =>
+    upload('/cards/imports', [HEAD, ...rows].join('\n'), { dryRun: 'true' });
+  /** Without fields: checks first, then imports with the hash, as the admin page does. */
+  async function importCards(rows: readonly string[], fields?: Record<string, string>) {
+    const csv = [HEAD, ...rows].join('\n');
+    if (fields) return upload('/cards/imports', csv, fields);
+    const checked = await checkCards(rows);
+    if (checked.statusCode !== 200) return checked;
+    return upload('/cards/imports', csv, { planHash: checked.json().data.planHash });
+  }
+
+  /** A PUT of a card as it was just loaded. */
+  const put = async (id: string, overrides: Record<string, unknown> = {}) => {
+    const { version } = (await get(`/cards/${id}`)).json().data;
+    return send('PUT', `/cards/${id}`, card({ version, ...overrides }));
+  };
 
   const count = async (table: string): Promise<number> =>
     (await db.pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
@@ -149,9 +163,9 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     assert.deepEqual({ ...made, id: '' }, {
       id: '', cardNumber: 'DEMO-JP001', setCode: 'DEMO', series: 6, rarity: 'relief',
       names: { 'zh-TW': '示範龍', ja: null, en: null }, aliases: ['小龍'], plateGlyph: '示',
-      plateGlyphOverride: null, otherRarities: 'unknown', image: null, saleCount: 0,
+      plateGlyphOverride: null, otherRarities: 'unknown', image: null, saleCount: 0, version: made.version,
     });
-    assert.deepEqual((await audits()).at(-1), `card.create card:${made.id}`);
+    assert.deepEqual((await audits()).at(-1), `card.create card:${made.id} DEMO-JP001 relief`);
     assert.equal((await publicData('/cards')).items[0].card.id, made.id);
     assert.equal((await publicData('/search/suggestions?q=小龍')).items[0].card.id, made.id);
     const reviews = (await get('/reviews')).json().data.items;
@@ -170,9 +184,9 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
         ['DUPLICATE_CARD', [{ cardId: id }]]);
     }
     const other = await create({ cardNumber: 'DEMO-02' });
-    assert.equal((await send('PUT', `/cards/${other.id}`, card({ cardNumber: 'DEMO-JP01' }))).statusCode, 409);
+    assert.equal((await put(other.id, { cardNumber: 'DEMO-JP01' })).statusCode, 409);
     // Its own number is not a duplicate.
-    assert.equal((await send('PUT', `/cards/${other.id}`, card({ cardNumber: 'DEMO-02' }))).statusCode, 200);
+    assert.equal((await put(other.id, { cardNumber: 'DEMO-02' })).statusCode, 200);
   });
 
   it('keeps otherRarities at exist when both rarities are listed', async () => {
@@ -184,11 +198,11 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     const holo = await create({ rarity: 'holographic', otherRarities: 'unknown' });
     assert.equal(holo.otherRarities, 'exist');
     assert.equal((await get(`/cards/${relief.id}`)).json().data.otherRarities, 'exist');
-    assert.equal((await send('PUT', `/cards/${relief.id}`, card({ otherRarities: 'none' }))).statusCode, 422);
+    assert.equal((await put(relief.id, { otherRarities: 'none' })).statusCode, 422);
     // The one left behind keeps its value.
     assert.equal((await send('DELETE', `/cards/${holo.id}`)).statusCode, 204);
     assert.equal((await get(`/cards/${relief.id}`)).json().data.otherRarities, 'exist');
-    assert.equal((await send('PUT', `/cards/${relief.id}`, card({ otherRarities: 'none' }))).statusCode, 200);
+    assert.equal((await put(relief.id, { otherRarities: 'none' })).statusCode, 200);
   });
 
   it('asks before changing the series of a set or moving sales, and names every reason', async () => {
@@ -200,14 +214,15 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     const moves = { code: 'MOVES_SALES', saleCount: 2 };
     const before = (await audits()).length;
     const change = (confirm?: unknown) =>
-      send('PUT', `/cards/${a.id}`, card({ series: 5, cardNumber: 'DEMO-JP003', confirm }));
-    for (const confirm of [undefined, [], ['MOVES_SALES'], ['CHANGES_SET_SERIES']]) {
+      put(a.id, { series: 5, cardNumber: 'DEMO-JP003', confirm });
+    for (const confirm of [undefined, [], [moves], [series], [series, { ...moves, saleCount: 1 }],
+      [{ ...series, cardCount: 2 }, moves], [series, moves, moves], [series, { ...moves, extra: 1 }]]) {
       const response = await change(confirm);
       assert.equal(response.statusCode, 409, response.body);
       assert.deepEqual([response.json().error.code, response.json().error.details],
         ['CONFIRMATION_REQUIRED', [series, moves]]);
     }
-    for (const confirm of [['OTHER'], 'MOVES_SALES', null, [1], { a: 1 }]) {
+    for (const confirm of [['MOVES_SALES'], [{ code: 'OTHER' }], [{}], [[moves]], [null], 'MOVES_SALES', null, [1], { a: 1 }]) {
       const response = await change(confirm);
       assert.equal(response.statusCode, 422, JSON.stringify(confirm));
       assert.equal(response.json().error.details[0].field, 'confirm');
@@ -215,7 +230,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     assert.equal((await audits()).length, before);
     assert.equal((await get(`/cards/${b.id}`)).json().data.series, 6);
 
-    const done = await change(['CHANGES_SET_SERIES', 'MOVES_SALES']);
+    const done = await change([moves, series]);
     assert.equal(done.statusCode, 200, done.body);
     assert.deepEqual([done.json().data.cardNumber, done.json().data.saleCount], ['DEMO-JP003', 2]);
     assert.equal((await get(`/cards/${b.id}`)).json().data.series, 5);
@@ -223,15 +238,15 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     // Adding a card with another series to a set that has cards needs the same confirmation.
     const added = await send('POST', '/cards', card({ cardNumber: 'DEMO-JP004', series: 7 }));
     assert.deepEqual(added.json().error.details, [{ ...series, fromSeries: 5, toSeries: 7, cardCount: 2 }]);
-    await create({ cardNumber: 'DEMO-JP004', series: 7, confirm: ['CHANGES_SET_SERIES'] });
+    await create({ cardNumber: 'DEMO-JP004', series: 7, confirm: added.json().error.details });
     assert.equal((await get(`/cards/${b.id}`)).json().data.series, 7);
   });
 
   it('lets an emptied set or a lone card take a new series', async () => {
     const a = await create();
-    assert.equal((await send('PUT', `/cards/${a.id}`, card({ series: 3 }))).statusCode, 200);
+    assert.equal((await put(a.id, { series: 3 })).statusCode, 200);
     // Renumbered into another set: the empty one stays behind.
-    assert.equal((await send('PUT', `/cards/${a.id}`, card({ cardNumber: 'MOCK-JP001', series: 3 }))).statusCode, 200);
+    assert.equal((await put(a.id, { cardNumber: 'MOCK-JP001', series: 3 })).statusCode, 200);
     const b = await create({ series: 4 });
     assert.equal(b.series, 4);
     await send('DELETE', `/cards/${b.id}`);
@@ -244,9 +259,9 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     const made = await create({ aliases: ['保留', '刪除'], plateGlyphOverride: '龍', names: { 'zh-TW': '示範龍', ja: 'デモ', en: 'Demo' } });
     await db.pool.query(`UPDATE card_aliases SET locale = 'zh-TW' WHERE alias = '保留'`);
     const kept = (await db.pool.query(`SELECT id FROM card_aliases WHERE alias = '保留'`)).rows[0].id;
-    const response = await send('PUT', `/cards/${made.id}`, card({
+    const response = await put(made.id, {
       aliases: ['保留', '新增 abc'], names: { 'zh-TW': null, ja: 'デモ2', en: null }, otherRarities: 'none',
-    }));
+    });
     assert.equal(response.statusCode, 200, response.body);
     const data = response.json().data;
     assert.deepEqual(data.names, { 'zh-TW': null, ja: 'デモ2', en: null });
@@ -255,7 +270,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     const rows = (await db.pool.query('SELECT id, locale, alias_normalized FROM card_aliases ORDER BY id')).rows;
     assert.deepEqual(rows.map((r) => r.alias_normalized), ['保留', '新增 ABC']);
     assert.deepEqual([rows[0].id, rows[0].locale], [kept, 'zh-TW']);
-    assert.equal((await audits()).at(-1), `card.update card:${made.id}`);
+    assert.equal((await audits()).at(-1), `card.update card:${made.id} DEMO-JP001 relief`);
     assert.equal((await publicData(`/cards/${made.id}`)).card.names.ja, 'デモ2');
   });
 
@@ -275,7 +290,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     for (const table of ['card_prints', 'card_names', 'card_aliases', 'card_images']) {
       assert.equal(await count(table), 0, table);
     }
-    assert.equal((await audits()).at(-1), `card.delete card:${made.id}`);
+    assert.equal((await audits()).at(-1), `card.delete card:${made.id} DEMO-JP001 relief`);
     assert.equal((await send('DELETE', `/cards/${made.id}`)).statusCode, 404);
   });
 
@@ -308,6 +323,131 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     } finally {
       writer.release();
     }
+  });
+
+  it('refuses a save of a card that changed after it was loaded', async () => {
+    const made = await create({ aliases: ['甲', '乙'] });
+    const body = card({ aliases: ['甲', '乙'], version: made.version, names: { 'zh-TW': '我改的', ja: null, en: null } });
+    for (const [version, code] of [[undefined, 'MISSING_VALUE'], [null, 'MISSING_VALUE'], [5, 'INVALID_VALUE']] as const) {
+      const response = await send('PUT', `/cards/${made.id}`, { ...body, version });
+      assert.equal(response.statusCode, 422, response.body);
+      assert.deepEqual(response.json().error.details.map((d: any) => [d.field, d.code]), [['version', code]]);
+    }
+    // A CSV changes the card while it is being edited.
+    await importCards(['DEMO-JP001,relief,,,デモ,,,,']);
+    const audited = (await audits()).length;
+    const refused = await send('PUT', `/cards/${made.id}`, body);
+    assert.equal(refused.statusCode, 409, refused.body);
+    const current = (await get(`/cards/${made.id}`)).json().data;
+    assert.deepEqual([refused.json().error.code, refused.json().error.details], ['CARD_CHANGED', [{ card: current }]]);
+    assert.notEqual(current.version, made.version);
+    assert.deepEqual([current.names.ja, (await audits()).length], ['デモ', audited]);
+    assert.equal((await send('PUT', `/cards/${made.id}`, { ...body, version: current.version })).statusCode, 200);
+
+    // Sales are not content; the order of nicknames and the series of the set are.
+    const version = async () => (await get(`/cards/${made.id}`)).json().data.version;
+    let last = await version();
+    await addSale(made.id);
+    assert.equal(await version(), last);
+    await db.pool.query(`DELETE FROM card_aliases WHERE alias = '甲'`);
+    await db.pool.query(`INSERT INTO card_aliases (card_print_id, alias, alias_normalized) VALUES ($1, '甲', '甲')`, [made.id]);
+    assert.notEqual(await version(), last);
+    last = await version();
+    await db.pool.query('UPDATE sets SET era = 5');
+    assert.notEqual(await version(), last);
+  });
+
+  it('does not accept a confirmation that the set has outgrown', async () => {
+    const a = await create();
+    await create({ cardNumber: 'DEMO-JP002' });
+    const asked = (await put(a.id, { series: 5 })).json().error.details;
+    await create({ cardNumber: 'DEMO-JP003' });
+    const again = await put(a.id, { series: 5, confirm: asked });
+    assert.equal(again.statusCode, 409, again.body);
+    assert.deepEqual(again.json().error.details, [{ ...asked[0], cardCount: 2 }]);
+    assert.equal((await get(`/cards/${a.id}`)).json().data.series, 6);
+    assert.equal((await put(a.id, { series: 5, confirm: again.json().error.details })).statusCode, 200);
+    // Nor one that is no longer needed at all.
+    const stale = await put(a.id, { series: 5, confirm: again.json().error.details });
+    assert.deepEqual([stale.statusCode, stale.json().error.details], [409, []]);
+  });
+
+  it('records which card was written, and what moved', async () => {
+    const a = await create();
+    await create({ cardNumber: 'DEMO-JP002' });
+    await addSale(a.id);
+    const to = { cardNumber: 'DEMO-JP003', rarity: 'holographic', series: 5 };
+    const asked = (await put(a.id, to)).json().error.details;
+    assert.equal((await put(a.id, { ...to, confirm: asked })).statusCode, 200);
+    assert.equal((await audits()).at(-1),
+      `card.update card:${a.id} DEMO-JP001 relief -> DEMO-JP003 holographic, sales moved: 1, set DEMO series 6->5 (other cards: 1)`);
+    const lone = await create({ cardNumber: 'MOCK-JP001' });
+    await put(lone.id, { cardNumber: 'MOCK-JP001', series: 3 });
+    assert.equal((await audits()).at(-1), `card.update card:${lone.id} MOCK-JP001 relief, series 6->3`);
+  });
+
+  it('imports only what was checked', async () => {
+    const old = await create();
+    const unrelated = await create({ cardNumber: 'MOCK-JP001' });
+    const rows = ['DEMO-JP001,relief,,,デモ,,,,', 'DEMO-JP002,relief,,示範二,,,,,'];
+    const csv = [HEAD, ...rows].join('\n');
+    const hash = async () => (await checkCards(rows)).json().data.planHash as string;
+    const run = (planHash: string) => upload('/cards/imports', csv, { planHash });
+    for (const fields of [{}, { dryRun: 'false' }, { planHash: '' }] as Record<string, string>[]) {
+      const response = await upload('/cards/imports', csv, fields);
+      assert.equal(response.statusCode, 422, response.body);
+      assert.deepEqual(response.json().error.details, [{ field: 'planHash', code: 'MISSING_VALUE', value: null }]);
+    }
+    assert.equal((await run('x'.repeat(101))).json().error.details[0].code, 'TRUNCATED_VALUE');
+
+    const refused = async (planHash: string) => {
+      const state = async () => [await count('card_prints'), (await audits()).length,
+        (await get(`/cards/${old.id}`)).json().data];
+      const before = await state();
+      const response = await run(planHash);
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(response.json().error.code, 'PLAN_CHANGED');
+      assert.deepEqual(await state(), before);
+    };
+    // The same field was edited, then a field the file leaves alone on a card it changes.
+    let checked = await hash();
+    await put(old.id, { names: { 'zh-TW': '示範龍', ja: '手動', en: null } });
+    await refused(checked);
+    checked = await hash();
+    await put(old.id, { names: { 'zh-TW': '示範龍', ja: '手動', en: 'Manual' } });
+    await refused(checked);
+    // A card the file adds was made by hand.
+    checked = await hash();
+    await create({ cardNumber: 'DEMO-JP002', names: { 'zh-TW': '示範二', ja: null, en: null } });
+    await refused(checked);
+    // Another file.
+    await refused((await checkCards([rows[0]!])).json().data.planHash);
+
+    checked = await hash();
+    await put(unrelated.id, { cardNumber: 'MOCK-JP001', aliases: ['無關'] });
+    await create({ cardNumber: 'MOCK-JP002' });
+    const done = await run(checked);
+    assert.equal(done.statusCode, 200, done.body);
+    assert.equal(done.json().data.planHash, checked);
+  });
+
+  it('keeps sale imports and reviews in step with renamed and deleted cards', async () => {
+    const made = await create();
+    const sales = (n: number, cardNumber: string) => upload('/imports',
+      [SALES_HEAD, `2026-12-20,1000,demo_market,r${n},https://example.com/${n},,${cardNumber},relief,PSA,10`].join('\n'),
+      { isDemo: 'true' });
+    await upload('/imports',
+      [SALES_HEAD, '2026-12-20,1000,demo_market,q1,https://example.com/q,PSA10 DEMO-JP001,,,,'].join('\n'),
+      { isDemo: 'true' });
+    await put(made.id, { cardNumber: 'DEMO-JP009' });
+    assert.deepEqual((await sales(1, 'DEMO-JP001')).json().data.rowErrors.map((e: any) => e.code), ['UNKNOWN_CARD']);
+    assert.equal((await send('DELETE', `/cards/${made.id}`)).statusCode, 204);
+    assert.deepEqual((await sales(2, 'DEMO-JP009')).json().data.rowErrors.map((e: any) => e.code), ['UNKNOWN_CARD']);
+    const review = (await get('/reviews')).json().data.items[0];
+    assert.deepEqual(review.candidates, []);
+    const approved = await send('POST', `/reviews/${review.id}/approve`, { cardId: made.id, grade: 'PSA-10' });
+    assert.equal(approved.statusCode, 422, approved.body);
+    assert.equal(approved.json().error.details[0].code, 'UNKNOWN_CARD');
   });
 
   it('lists, searches and filters', async () => {
@@ -346,7 +486,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     for (const path of ['/cards/999999', '/cards/abc', '/cards/%00', '/cards/99999999999999999999', '/cards/imports']) {
       assert.equal((await get(path)).statusCode, 404, path);
       assert.equal((await send('DELETE', path)).statusCode, 404, path);
-      assert.equal((await send('PUT', path, card({ cardNumber: 'DEMO-JP050' }))).statusCode, 404, path);
+      assert.equal((await send('PUT', path, card({ cardNumber: 'DEMO-JP050', version: 'x' }))).statusCode, 404, path);
     }
     const empty = await send('POST', '/cards', {});
     assert.equal(empty.statusCode, 422);
@@ -364,7 +504,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
       { aliases: 'x' }, { aliases: [{}] }, { aliases: ['a\0'] }, { aliases: ['\udc00'] },
       { plateGlyphOverride: '兩字' }, { plateGlyphOverride: {} }, { otherRarities: 'maybe' }, { confirm: [[[]]] },
     ]) {
-      for (const response of [await send('POST', '/cards', card(bad)), await send('PUT', `/cards/${id}`, card(bad))]) {
+      for (const response of [await send('POST', '/cards', card(bad)), await put(id, bad)]) {
         assert.equal(response.statusCode, 422, `${JSON.stringify(bad).slice(0, 80)} ${response.body.slice(0, 200)}`);
       }
     }
@@ -427,8 +567,14 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
 
   it('refuses unreadable files and unknown fields', async () => {
     const row = 'DEMO-JP001,relief,6,示範,,,,,';
-    assert.equal((await upload('/cards/imports', '')).json().error.details[0].code, 'EMPTY_FILE');
-    assert.equal((await upload('/cards/imports', 'a,b\n1,2')).json().error.details[0].code, 'MISSING_COLUMN');
+    assert.equal((await upload('/cards/imports', '', { dryRun: 'true' })).json().error.details[0].code, 'EMPTY_FILE');
+    assert.equal((await upload('/cards/imports', 'a,b\n1,2', { dryRun: 'true' })).json().error.details[0].code, 'MISSING_COLUMN');
+    // "卡號,稀有度" in Big5.
+    const big5 = Buffer.from('a564b8b92cb550a6b3abd70a', 'hex');
+    for (const path of ['/cards/imports', '/imports']) {
+      const response = await upload(path, big5, path === '/imports' ? { isDemo: 'true' } : { dryRun: 'true' });
+      assert.deepEqual(response.json().error.details, [{ line: 1, code: 'INVALID_ENCODING', column: null }], path);
+    }
     assert.equal((await importCards([row], { isDemo: 'true' })).json().error.details[0].code, 'UNKNOWN_FIELD');
     assert.equal((await importCards([row], { dryRun: 'yes' })).statusCode, 422);
     assert.equal((await upload('/cards/imports', Buffer.alloc(MAX_CSV_BYTES + 1, 'a'))).statusCode, 413);

@@ -3,9 +3,9 @@ import type { AdminCard, AdminCardListData, ApiFailure, CardConfirmation, FieldE
 
 // The one form for a new card and for an existing one (`card`). It checks, asks and sends; the page
 // decides what happens after `saved`.
-const props = defineProps<{ card?: AdminCard }>()
+const props = defineProps<{ card?: AdminCard, conflicts?: CardFieldKey[] }>()
 const draft = defineModel<CardForm>('draft', { required: true })
-const emit = defineEmits<{ saved: [card: AdminCard] }>()
+const emit = defineEmits<{ saved: [card: AdminCard], stale: [current: AdminCard], restored: [] }>()
 const { call } = useAdminApi()
 
 // ---------- what the catalogue already has under this number ----------
@@ -19,19 +19,29 @@ async function look() {
   const mine = ++latest
   const wanted = number.value
   if (!wanted || found.value?.number === wanted) return
-  const list = async (q: string) => {
-    const answer = await call<AdminCardListData>(`/admin/cards?q=${encodeURIComponent(q)}`)
-    return answer.ok ? answer.data.items : []
+  const code = wanted.split('-')[0]!
+  const list = async (q: string, page = 1) => {
+    const answer = await call<AdminCardListData>(`/admin/cards?q=${encodeURIComponent(q)}&page=${page}`)
+    return answer.ok ? answer.data : null
   }
-  const [near, inSet] = await Promise.all([list(wanted), list(`${wanted.split('-')[0]}-`)])
+  const others = (cards: AdminCard[] = []) => cards.filter((c) => c.id !== props.card?.id)
+  const near = others((await list(numberQuery(wanted)))?.items)
+  const siblings = near.filter((c) => sameNumber(c.cardNumber, wanted))
+  // The set can be anywhere in a long answer: the search also matches other codes and names.
+  let mate = near.find((c) => c.setCode === code)
+  for (let page = 1; !mate && mine === latest; page++) {
+    const data = await list(`${code}-`, page)
+    mate = others(data?.items).find((c) => c.setCode === code)
+    if (!data || page >= data.pageCount) break
+  }
   if (mine !== latest) return
-  const others = [...near, ...inSet].filter((c) => c.id !== props.card?.id)
-  const siblings = others.filter((c, i) => sameNumber(c.cardNumber, wanted) && others.findIndex((o) => o.id === c.id) === i)
-  const series = others.find((c) => c.setCode === wanted.split('-')[0])?.series ?? null
+  const series = mate?.series ?? null
   found.value = { number: wanted, siblings, series }
   // Not a guess: one set belongs to one series, and the line below the field says where it comes from.
-  if (series && !draft.value.series) draft.value.series = series
+  // A card alone in its set takes its own series back when its number does.
+  fillSeries(draft.value, code, series ?? (code === props.card?.setCode ? props.card.series : null))
 }
+watch(() => typedSetCode(draft.value.cardNumber), () => dropStaleSeries(draft.value))
 watch(number, () => {
   clearTimeout(timer)
   latest++
@@ -69,6 +79,7 @@ const formEl = useTemplateRef<HTMLFormElement>('formEl')
 const messageEl = useTemplateRef<HTMLElement>('messageEl')
 const confirmEl = useTemplateRef<{ ask: () => Promise<boolean> }>('confirmEl')
 const questions = ref<CardConfirmation[]>([])
+const renewed = ref(false)
 const verb = computed(() => (props.card ? '儲存' : '新增'))
 const message = computed(() => toFix.value && errors.value.length
   ? { text: `還沒有${verb.value}，有 ${errors.value.length} 欄要修正。` }
@@ -130,12 +141,13 @@ async function submit() {
     return fail(wrong)
   }
 
-  let confirm: string[] = []
+  // Each question goes back exactly as it was asked, numbers included.
+  let confirm: CardConfirmation[] = []
   for (;;) {
     busy.value = true
     const answer = await call<AdminCard>(props.card ? `/admin/cards/${props.card.id}` : '/admin/cards', {
       method: props.card ? 'PUT' : 'POST',
-      body: { ...body, confirm },
+      body: { ...body, confirm, ...(props.card && { version: props.card.version }) },
     })
     busy.value = false
     if (answer.ok) {
@@ -146,14 +158,26 @@ async function submit() {
       return
     }
     if (answer.error.code !== 'CONFIRMATION_REQUIRED') return refused(answer.error, body)
+    // What was agreed to no longer applies and nothing is left to ask.
+    if (answer.error.details.length === 0 && confirm.length > 0) {
+      confirm = []
+      continue
+    }
     // Asked again when the catalogue changed meanwhile: the numbers shown must be the ones agreed to.
+    renewed.value = confirm.length > 0 && JSON.stringify(confirm) !== JSON.stringify(answer.error.details)
     questions.value = answer.error.details as CardConfirmation[]
     await nextTick()
     if (!await confirmEl.value!.ask()) return tell(`沒有${verb.value}，填好的內容都還在。`)
-    confirm = questions.value.map((q) => q.code)
+    confirm = questions.value
   }
 }
 async function refused(error: ApiFailure, body: { cardNumber: string, rarity: 'relief' | 'holographic' }) {
+  if (error.code === 'CARD_CHANGED') {
+    emit('stale', (error.details[0] as { card: AdminCard }).card)
+    found.value = null
+    await nextTick()
+    return look()
+  }
   if (error.code === 'DUPLICATE_CARD') {
     errors.value = [{ field: 'cardNumber', code: 'DUPLICATE_CARD', value: body.cardNumber }]
     const { cardId } = (error.details[0] ?? {}) as { cardId?: string }
@@ -167,7 +191,22 @@ function restore() {
   draft.value = cardToForm(props.card!)
   errors.value = []
   notice.value = null
+  emit('restored')
   moveFocus(document.getElementById('f-cardNumber'))
+}
+
+// ---------- changed both here and elsewhere ----------
+/** What the card says now, for a field that both sides changed and that still differs. */
+function theirs(key: CardFieldKey): string | null {
+  const card = props.card
+  if (!card || !props.conflicts?.includes(key) || sameField(draft.value, cardToForm(card), key)) return null
+  return fieldValueText(card, key)
+}
+function take(key: CardFieldKey) {
+  const now = cardToForm(props.card!)
+  Object.assign(draft.value, { [key]: now[key] })
+  if (key === 'aliases') draft.value.aliasText = ''
+  if (key === 'series') draft.value.seriesFrom = now.seriesFrom
 }
 
 const glyph = computed(() => shownGlyph(draft.value) || null)
@@ -189,6 +228,7 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
     <AdminField v-slot="f" label="卡號" name="cardNumber" :error="errorOf('cardNumber')">
       <input :id="f.id" v-model="draft.cardNumber" class="ad-i ad-num" type="text" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="40" placeholder="DEMO2-JP001" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
       <p v-if="number && number !== draft.cardNumber.trim()" class="sub">會存成 {{ number }}</p>
+      <AdminTheirs :value="theirs('cardNumber')" @take="take('cardNumber')" />
       <div v-if="siblings.length" class="ad-near">
         <span class="sub">{{ card ? '同卡號還有' : '目錄裡已有' }}</span>
         <NuxtLink v-for="s in siblings" :key="s.id" class="lnk ad-tap" :to="`/admin/cards/${s.id}`">{{ s.cardNumber }} {{ RARITY_TEXT[s.rarity] }}</NuxtLink>
@@ -202,14 +242,17 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
           <input :id="i ? undefined : f.id" v-model="draft.rarity" type="radio" name="rarity" :value="r"><span><span class="rar" :class="r"><i />{{ RARITY_TEXT[r] }}</span></span>
         </label>
       </div>
+      <AdminTheirs :value="theirs('rarity')" @take="take('rarity')" />
     </AdminField>
 
     <AdminField v-slot="f" label="期別" name="series" group :error="errorOf('series')">
       <div class="ad-six">
         <label v-for="(n, i) in SERIES" :key="n" class="ad-r">
-          <input :id="i ? undefined : f.id" v-model="draft.series" type="radio" name="series" :value="n"><span>{{ n }} 期</span>
+          <!-- click, not change: confirming the filled-in one also makes it the owner's choice. -->
+          <input :id="i ? undefined : f.id" v-model="draft.series" type="radio" name="series" :value="n" @click="draft.seriesFrom = null"><span>{{ n }} 期</span>
         </label>
       </div>
+      <AdminTheirs :value="theirs('series')" @take="take('series')" />
       <p v-if="known?.series" class="sub">
         {{ draft.series === known.series ? `${setCode} 系列是第 ${known.series} 期。` : `${setCode} 系列目前是第 ${known.series} 期。同系列的卡期別都一樣，改了會一起改，${verb}時會再問一次。` }}
       </p>
@@ -224,15 +267,18 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
           <input :id="i ? undefined : f.id" v-model="other" type="radio" name="otherRarities" :value="o" :disabled="twin !== null"><span>{{ OTHER_RARITIES_TEXT[o] }}</span>
         </label>
       </div>
+      <AdminTheirs :value="theirs('otherRarities')" @take="take('otherRarities')" />
       <p v-if="twin" class="sub">同卡號的{{ RARITY_TEXT[twin.rarity] }}已經在目錄裡，所以一定是「還有別種」。</p>
     </AdminField>
 
     <AdminField v-for="n in NAMES" :key="n.key" v-slot="f" :label="n.label" :name="n.field" :error="errorOf(n.field)" :hint="n.key === 'zh' ? '三個語系至少填一個' : undefined">
       <input :id="f.id" v-model="draft[n.key]" class="ad-i" type="text" autocomplete="off" :lang="n.lang" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
+      <AdminTheirs :value="theirs(n.key)" @take="take(n.key)" />
     </AdminField>
 
     <AdminField v-slot="f" label="俗稱" name="aliases" optional :error="errorOf('aliases')" hint="搜尋時也找得到。打一個按 Enter 加入，最多 20 個">
       <AdminAliases :id="f.id" v-model="draft.aliases" v-model:text="draft.aliasText" :describedby="f.describedby" :invalid="f.invalid" />
+      <AdminTheirs :value="theirs('aliases')" @take="take('aliases')" />
     </AdminField>
 
     <AdminField v-slot="f" label="代表字" name="plateGlyphOverride" optional :error="errorOf('plateGlyphOverride')">
@@ -249,6 +295,7 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
           <li v-for="r in (['relief', 'holographic'] as const)" :key="r" :class="{ on: draft.rarity === r }"><RarityPlate :glyph="glyph" :rarity="r" :size="80" /><span>{{ RARITY_TEXT[r] }}</span></li>
         </ul>
       </div>
+      <AdminTheirs :value="theirs('glyph')" @take="take('glyph')" />
     </AdminField>
 
     <div class="ad-acts">
@@ -258,6 +305,7 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
     </div>
 
     <AdminConfirm ref="confirmEl" title="這會影響其他資料" :yes="`確定${verb}`">
+      <p v-if="renewed" role="alert"><b>確認之前資料又變了，數字和剛才不一樣。</b>下面是目前的情況。</p>
       <ul class="ad-list">
         <li v-for="q in questions" :key="q.code">
           <template v-if="q.code === 'CHANGES_SET_SERIES'">{{ q.setCode }} 系列從第 {{ q.fromSeries }} 期改成<b>第 {{ q.toSeries }} 期</b>。同系列其他 <b>{{ formatNumber(q.cardCount) }} 張卡</b>的期別會一起改。</template>
