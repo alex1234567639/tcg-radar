@@ -51,11 +51,11 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
   before(async () => {
     db = await createTestDatabase();
     await db.pool.query(`
-      INSERT INTO sets (game, code, era) VALUES ('yugioh', 'TDGS', 6), ('yugioh', 'SM', 2);
-      INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities)
-        SELECT id, game, 'TDGS-JP040', 'holographic', 'exist' FROM sets WHERE code = 'TDGS';
-      INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities)
-        SELECT id, game, 'SM-51', 'relief', 'none' FROM sets WHERE code = 'SM';
+      INSERT INTO sets (game, code) VALUES ('yugioh', 'TDGS'), ('yugioh', 'SM');
+      INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities)
+        SELECT id, game, 'TDGS-JP040', 'holographic', 6, 'exist' FROM sets WHERE code = 'TDGS';
+      INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities)
+        SELECT id, game, 'SM-51', 'relief', 2, 'none' FROM sets WHERE code = 'SM';
       INSERT INTO card_names SELECT id, 'zh-TW', '星塵龍' FROM card_prints WHERE card_number = 'TDGS-JP040';
       INSERT INTO platforms (id, name) VALUES ('demo_market', 'Demo');
       INSERT INTO platforms (id, name, is_active) VALUES ('old_market', 'Old', false);
@@ -348,6 +348,7 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
       { id: 'demo_market', name: 'Demo', isActive: true }, { id: 'mercari', name: 'メルカリ', isActive: true },
       { id: 'old_market', name: 'Old', isActive: false }, { id: 'snkrdunk', name: 'SNKRDUNK', isActive: true },
       { id: 'yahoo_auction', name: 'Yahoo!オークション', isActive: true },
+      { id: 'yahoo_fleamarket', name: 'Yahoo!フリマ', isActive: true },
     ]);
   });
 

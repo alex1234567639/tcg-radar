@@ -11,7 +11,7 @@ import { readPrice } from './useAdminForm.ts'
 export const MAX_PASTE_ROWS = 500
 export const EARLIEST_SALE = '1999-01-01'
 
-export const PASTE_PLATFORM_TEXT: Record<PastePlatform, string> = { mercari: 'Mercari', yahoo_auction: 'Yahoo 拍賣', snkrdunk: 'SNKRDUNK' }
+export const PASTE_PLATFORM_TEXT: Record<PastePlatform, string> = { mercari: 'Mercari', yahoo_auction: 'Yahoo 拍賣', yahoo_fleamarket: 'Yahoo!フリマ', snkrdunk: 'SNKRDUNK' }
 
 // ---------- clipboard to tokens ----------
 

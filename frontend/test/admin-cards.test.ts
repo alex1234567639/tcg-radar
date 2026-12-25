@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MAX_CARD_TEXT_LENGTH, planCardImport } from '../../backend/src/core/import-cards.ts'
 import {
-  addAliases, cardCsvTemplate, cardToForm, changedFields, checkCard, defaultGlyph, dropStaleSeries, emptyCardForm, fillSeries,
+  addAliases, cardCsvTemplate, cardToForm, changedFields, checkCard, defaultGlyph, dropStaleSeries, emptyCardForm, fillSeries, knownSeries, type CardForm,
   mergeCard, missingNames, missingPrint, newCardLink, numberQuery, typedSetCode,
   numberPrefix, readCardNumber, sameNumber, shownGlyph, type CardForm,
 } from '../app/composables/useAdminCard.ts'
@@ -16,7 +16,7 @@ const card: AdminCard = {
 }
 const form = (change: Partial<CardForm> = {}): CardForm => ({ ...cardToForm(card), ...change })
 const codes = (change: Partial<CardForm>) => checkCard(form(change)).errors.map((e) => `${e.field}:${e.code}`)
-const empty = { cards: [], setSeries: new Map() }
+const empty: never[] = []
 
 test('a form becomes the whole body, in the standard spelling, with the nickname still in the box', () => {
   assert.deepEqual(checkCard(form({ cardNumber: ' ｄｅｍｏ２－ｊｐ００１ ', en: ' Dragon ', aliasText: '阿龍' })).body, {
@@ -88,7 +88,7 @@ test('every column name in the card guide is one the importer reads', () => {
 
 test('every error the importer reports has its own Chinese text', () => {
   const header = 'card_number,rarity,series,name_zh,plate_glyph,other_rarities\n'
-  const rows = ['DEMO2-JP001,relief,2,甲,,', 'DEMO2-JP001,relief,2,甲,,', 'DEMO2-JP002,relief,3,乙,,', 'DEMO2-JP003,relief,2,,,', 'DEMO2-JP001,holographic,2,丙,,none', 'x,y,9,甲,兩字,z', ',,,甲,,', '"a']
+  const rows = ['DEMO2-JP001,relief,2,甲,,', 'DEMO2-JP001,relief,2,甲,,', 'DEMO2-JP001,holographic,3,乙,,', 'DEMO2-JP003,relief,2,,,', 'DEMO2-JP001,holographic,2,丙,,none', 'x,y,9,甲,兩字,z', ',,,甲,,', '"a']
   const found = planCardImport(header + rows.join('\n'), empty).rowErrors.map((e) => e.code)
   for (const code of ['DUPLICATE_CARD', 'SERIES_CONFLICT', 'MISSING_NAME', 'OTHER_RARITY_EXISTS', 'INVALID_CARD_NUMBER', 'INVALID_RARITY', 'INVALID_SERIES', 'INVALID_GLYPH', 'INVALID_OTHER_RARITIES', 'MISSING_VALUE']) {
     assert.ok(found.includes(code), code)
@@ -100,6 +100,7 @@ test('values before and after a change are readable', () => {
   assert.equal(cardValueText('names.en', null), '空白')
   assert.equal(cardValueText('aliases', '甲|乙'), '甲、乙')
   assert.equal(cardValueText('otherRarities', 'exist'), '還有別種')
+  assert.equal(cardValueText('series', '6'), '第 6 期')
 })
 
 test('a change made elsewhere: untouched fields follow it, edited ones stay, both-sided ones are told', () => {
@@ -113,7 +114,7 @@ test('a change made elsewhere: untouched fields follow it, edited ones stay, bot
   assert.deepEqual(changedFields(mergeCard(form(), card, current).form, current), [])
   // A nickname still in the box is an edit.
   assert.deepEqual(mergeCard(form({ aliasText: '阿龍' }), card, current).conflicts, ['aliases'])
-  // A new series of the set follows, unless the card is on its way to another set.
+  // A new series follows, unless the card is on its way to another set.
   const later: AdminCard = { ...card, series: 4, version: 'v3' }
   assert.equal(mergeCard(form(), card, later).form.series, 4)
   assert.equal(mergeCard(form({ cardNumber: 'DEMO3-JP001' }), card, later).form.series, 2)
@@ -129,14 +130,35 @@ test('a series that was not picked by hand does not follow the number to another
   draft.cardNumber = 'NEW1-JP'
   dropStaleSeries(draft)
   assert.equal(draft.series, null)
-  fillSeries(draft, 'DEMO3', 3)
+  const one = (series: number) => ({ twin: null, inSet: [series] })
+  fillSeries(draft, 'DEMO3-JP001', one(3))
   assert.equal(draft.series, 3)
-  fillSeries(draft, 'DEMO4', 4)
+  fillSeries(draft, 'DEMO4-JP001', one(4))
   assert.equal(draft.series, 4)
   const byHand = emptyCardForm({ cardNumber: 'NEW1-JP001', series: 7 })
-  fillSeries(byHand, 'NEW1', 3)
+  fillSeries(byHand, 'NEW1-JP001', one(3))
   dropStaleSeries(byHand)
   assert.equal(byHand.series, 7)
+})
+
+test('a set code used again in a later series', () => {
+  const at = (cardNumber: string, series: number, rarity: AdminCard['rarity'] = 'relief'): AdminCard => ({ ...card, cardNumber, setCode: cardNumber.split('-')[0]!, series, rarity })
+  const both = [at('DEMO2-J02', 3), at('DEMO2-JP003', 4), at('DEMO20-JP001', 6)]
+  assert.deepEqual(knownSeries('DEMO2-JP005', both), { twin: null, inSet: [3, 4] })
+  assert.deepEqual(knownSeries('DEMO2-003', both), { twin: 4, inSet: [3, 4] })
+  const filled = (number: string, from: Partial<CardForm>, own?: AdminCard) => {
+    const draft = emptyCardForm({ cardNumber: number, ...from })
+    fillSeries(draft, number, knownSeries(number, both), own)
+    return draft.series
+  }
+  // Carried over from the card added before: could be either, so it is asked again.
+  assert.equal(filled('DEMO2-JP005', { series: 4, seriesFrom: 'DEMO2' }), null)
+  assert.equal(filled('DEMO2-JP005', { series: 4 }), 4)
+  assert.equal(filled('DEMO2-JP003', {}), 4)
+  // A card keeps its own while its number stays, whatever the rest of the set is.
+  const own = at('DEMO2-JP006', 5)
+  assert.equal(filled('DEMO2-JP006', { series: 5, seriesFrom: 'DEMO2' }, own), 5)
+  assert.equal(filled('DEMO20-JP009', { series: 5, seriesFrom: 'DEMO20' }, own), 6)
 })
 
 test('a row without a card says which rarity is missing', () => {

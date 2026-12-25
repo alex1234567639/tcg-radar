@@ -74,7 +74,7 @@ export const CARD_ERROR_TEXT = {
   OTHER_RARITY_EXISTS: '同卡號的另一種稀有度已經在目錄裡，所以只能是「還有別種」',
   INVALID_TEXT: '太長，或有無法儲存的字元。卡名與俗稱最多 200 字，俗稱最多 20 個',
   INVALID_VALUE: '內容不合規則',
-  SERIES_CONFLICT: '和同系列其他卡的期別不同。匯入不會改系列的期別，要改請到單張編輯',
+  SERIES_CONFLICT: '和同卡號另一種稀有度的期別不同，兩張一定同期。要一起改請到單張編輯',
   DUPLICATE_CARD: '檔案裡前面已經有同卡號同稀有度的列',
 } as const
 
@@ -164,7 +164,7 @@ export const CSV_COLUMNS: readonly { column: ImportColumn, names: readonly strin
 export const CARD_CSV_COLUMNS = [
   { column: 'cardNumber', names: ['card_number', '卡號', 'カード番号'], need: 'always', format: '例：DEMO2-JP001。全形和小寫會自動改成標準寫法' },
   { column: 'rarity', names: ['rarity', '稀有度', 'レアリティ'], need: 'always', format: '浮雕、relief 或 雷射、holographic' },
-  { column: 'series', names: ['series', '期別', '期'], need: 'newSet', format: '2 到 7 的數字' },
+  { column: 'series', names: ['series', '期別', '期'], need: 'newSet', format: '2 到 7 的數字。同系列的卡都同期時，後面的可以不填' },
   { column: 'names.zh-TW', names: ['name_zh', '中文名', '繁中卡名'], need: 'newCard', format: '繁體中文卡名，200 字以內' },
   { column: 'names.ja', names: ['name_ja', '日文名'], need: 'newCard', format: '日文卡名，200 字以內' },
   { column: 'names.en', names: ['name_en', '英文名'], need: 'newCard', format: '英文卡名，200 字以內' },
@@ -176,6 +176,7 @@ export const CARD_CSV_COLUMNS = [
 /** What `changes[].from` and `.to` read like. */
 export function cardValueText(field: string, value: string | null): string {
   if (!value) return '空白'
+  if (field === 'series') return `第 ${value} 期`
   if (field === 'aliases') return value.split('|').join('、')
   if (field === 'otherRarities') return (OTHER_RARITIES_TEXT as Record<string, string>)[value] ?? value
   return value

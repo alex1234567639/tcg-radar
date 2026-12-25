@@ -31,6 +31,10 @@ function linked(r: CardImportRecord): string | null {
   const n = new Set(r.changes.map((c) => c.cardId)).size - r.updatedRows
   return n > 0 ? `另有 ${formatNumber(n)} 張卡${will}連帶改成「還有別種」（新增了同卡號的另一種稀有度），不算在上面的更新數裡。` : null
 }
+// Allowed, because a few sets were really used again in a later series, but usually a typing error.
+const mixed = (r: CardImportRecord): string | null => (r.mixedSets.length
+  ? `同一個系列代號有不同期別：${r.mixedSets.map((s) => `${s.setCode}（第 ${s.series.join('、')} 期）`).join('、')}。BPT、SDX 本來就是這樣，其他的多半是填錯，請確認。`
+  : null)
 const again = '改好後可以整個檔案重新上傳，已經匯入的列會算成「沒有變動」。'
 
 const NEED = { always: '必填', newSet: '新系列必填', newCard: '新卡至少填一個', never: '可不填' }
@@ -61,6 +65,7 @@ const download = () => downloadCsv('tcg-radar-cards-template.csv', cardCsvTempla
         <h2 ref="resultHeading" class="ad-h2" tabindex="-1">檢查結果 <span class="sub">還沒有寫入</span></h2>
         <AdminSum :parts="parts(checked)" />
         <p v-if="linked(checked)" class="ad-linked">{{ linked(checked) }}</p>
+        <div v-if="mixed(checked)" class="ad-box"><AppIcon name="warn" /><p>{{ mixed(checked) }}</p></div>
         <div v-if="failure" ref="failureEl" class="ad-box bad" tabindex="-1"><AppIcon name="warn" /><p>{{ failure }}</p></div>
         <div class="ad-acts">
           <button v-if="writes" type="button" class="btn pri" :disabled="busy !== null" @click="send(false)">{{ busy === 'import' ? '匯入中…' : `匯入 ${formatNumber(writes)} 張卡` }}</button>
@@ -83,7 +88,7 @@ const download = () => downloadCsv('tcg-radar-cards-template.csv', cardCsvTempla
     <section>
       <h2 class="ad-h2">欄位說明</h2>
       <div class="ad-guide">
-        <p>一列是一張卡，欄位順序不限。必填的只有卡號和稀有度；新卡還要有期別（同系列已經有卡時可以省略）和至少一個卡名。</p>
+        <p>一列是一張卡，欄位順序不限。必填的只有卡號和稀有度；新卡還要有期別（同系列的卡都同期時可以省略）和至少一個卡名。</p>
         <p><b>空白欄位表示不改。</b>匯入不會清掉目錄裡的資料，要清空請到單張編輯。</p>
         <button type="button" class="btn" @click="download">下載範本 CSV</button>
         <p class="sub">範本有表頭和一列虛構的示範，匯入前請刪掉那一列。</p>

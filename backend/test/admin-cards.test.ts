@@ -205,18 +205,19 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     assert.equal((await put(relief.id, { otherRarities: 'none' })).statusCode, 200);
   });
 
-  it('asks before changing the series of a set or moving sales, and names every reason', async () => {
-    const a = await create();
+  it('asks before changing the series of the other rarity or moving sales, and names every reason', async () => {
+    const a = await create({ cardNumber: 'DEMO-JP001' });
+    const twin = await create({ cardNumber: 'DEMO-JP003', rarity: 'holographic' });
     const b = await create({ cardNumber: 'DEMO-JP002' });
     assert.equal((await addSale(a.id)).statusCode, 201);
     assert.equal((await addSale(a.id, false)).statusCode, 201);
-    const series = { code: 'CHANGES_SET_SERIES', setCode: 'DEMO', fromSeries: 6, toSeries: 5, cardCount: 1 };
+    const series = { code: 'CHANGES_TWIN_SERIES', cardNumber: 'DEMO-JP003', rarity: 'holographic', fromSeries: 6, toSeries: 5 };
     const moves = { code: 'MOVES_SALES', saleCount: 2 };
     const before = (await audits()).length;
     const change = (confirm?: unknown) =>
       put(a.id, { series: 5, cardNumber: 'DEMO-JP003', confirm });
     for (const confirm of [undefined, [], [moves], [series], [series, { ...moves, saleCount: 1 }],
-      [{ ...series, cardCount: 2 }, moves], [series, moves, moves], [series, { ...moves, extra: 1 }]]) {
+      [{ ...series, fromSeries: 4 }, moves], [series, moves, moves], [series, { ...moves, extra: 1 }]]) {
       const response = await change(confirm);
       assert.equal(response.statusCode, 409, response.body);
       assert.deepEqual([response.json().error.code, response.json().error.details],
@@ -228,18 +229,30 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
       assert.equal(response.json().error.details[0].field, 'confirm');
     }
     assert.equal((await audits()).length, before);
-    assert.equal((await get(`/cards/${b.id}`)).json().data.series, 6);
+    const seriesOf = async (id: string) => (await get(`/cards/${id}`)).json().data.series;
+    assert.equal(await seriesOf(twin.id), 6);
 
     const done = await change([moves, series]);
     assert.equal(done.statusCode, 200, done.body);
-    assert.deepEqual([done.json().data.cardNumber, done.json().data.saleCount], ['DEMO-JP003', 2]);
-    assert.equal((await get(`/cards/${b.id}`)).json().data.series, 5);
+    assert.deepEqual([done.json().data.cardNumber, done.json().data.saleCount, done.json().data.series], ['DEMO-JP003', 2, 5]);
+    assert.deepEqual([await seriesOf(twin.id), await seriesOf(b.id)], [5, 6]);
 
-    // Adding a card with another series to a set that has cards needs the same confirmation.
-    const added = await send('POST', '/cards', card({ cardNumber: 'DEMO-JP004', series: 7 }));
-    assert.deepEqual(added.json().error.details, [{ ...series, fromSeries: 5, toSeries: 7, cardCount: 2 }]);
-    await create({ cardNumber: 'DEMO-JP004', series: 7, confirm: added.json().error.details });
-    assert.equal((await get(`/cards/${b.id}`)).json().data.series, 7);
+    // Adding the other rarity under another series needs the same confirmation.
+    const added = await send('POST', '/cards', card({ cardNumber: 'DEMO-JP002', rarity: 'holographic', series: 7 }));
+    assert.deepEqual(added.json().error.details,
+      [{ ...series, cardNumber: 'DEMO-JP002', rarity: 'relief', fromSeries: 6, toSeries: 7 }]);
+    await create({ cardNumber: 'DEMO-JP002', rarity: 'holographic', series: 7, confirm: added.json().error.details });
+    assert.equal(await seriesOf(b.id), 7);
+  });
+
+  it('lets cards of one set belong to different series', async () => {
+    const old = await create({ cardNumber: 'DEMO-J02', series: 3 });
+    const late = await create({ cardNumber: 'DEMO-JP003', series: 4 });
+    assert.deepEqual([old.setCode, old.series, late.setCode, late.series], ['DEMO', 3, 'DEMO', 4]);
+    assert.equal((await put(late.id, { cardNumber: 'DEMO-JP003', series: 5 })).statusCode, 200);
+    assert.equal((await get(`/cards/${old.id}`)).json().data.series, 3);
+    const found = async (series: number) => (await publicData(`/cards?series=${series}`)).total;
+    assert.deepEqual([await found(3), await found(4), await found(5)], [1, 0, 1]);
   });
 
   it('lets an emptied set or a lone card take a new series', async () => {
@@ -252,7 +265,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     await send('DELETE', `/cards/${b.id}`);
     const done = (await importCards(['DEMO-JP009,relief,2,示範,,,,,'])).json().data;
     assert.deepEqual([done.createdRows, done.errorRows], [1, 0], JSON.stringify(done.rowErrors));
-    assert.equal((await db.pool.query(`SELECT era FROM sets WHERE code = 'DEMO'`)).rows[0].era, 2);
+    assert.equal((await db.pool.query(`SELECT era FROM card_prints WHERE card_number = 'DEMO-JP009'`)).rows[0].era, 2);
   });
 
   it('replaces the whole card and keeps unchanged nicknames', async () => {
@@ -344,7 +357,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     assert.deepEqual([current.names.ja, (await audits()).length], ['デモ', audited]);
     assert.equal((await send('PUT', `/cards/${made.id}`, { ...body, version: current.version })).statusCode, 200);
 
-    // Sales are not content; the order of nicknames and the series of the set are.
+    // Sales are not content; the order of nicknames and the series are.
     const version = async () => (await get(`/cards/${made.id}`)).json().data.version;
     let last = await version();
     await addSale(made.id);
@@ -353,18 +366,18 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
     await db.pool.query(`INSERT INTO card_aliases (card_print_id, alias, alias_normalized) VALUES ($1, '甲', '甲')`, [made.id]);
     assert.notEqual(await version(), last);
     last = await version();
-    await db.pool.query('UPDATE sets SET era = 5');
+    await db.pool.query('UPDATE card_prints SET era = 5');
     assert.notEqual(await version(), last);
   });
 
-  it('does not accept a confirmation that the set has outgrown', async () => {
+  it('does not accept a confirmation that no longer fits', async () => {
     const a = await create();
-    await create({ cardNumber: 'DEMO-JP002' });
+    const twin = await create({ rarity: 'holographic' });
     const asked = (await put(a.id, { series: 5 })).json().error.details;
-    await create({ cardNumber: 'DEMO-JP003' });
+    await db.pool.query('UPDATE card_prints SET era = 4 WHERE id = $1', [twin.id]);
     const again = await put(a.id, { series: 5, confirm: asked });
     assert.equal(again.statusCode, 409, again.body);
-    assert.deepEqual(again.json().error.details, [{ ...asked[0], cardCount: 2 }]);
+    assert.deepEqual(again.json().error.details, [{ ...asked[0], fromSeries: 4 }]);
     assert.equal((await get(`/cards/${a.id}`)).json().data.series, 6);
     assert.equal((await put(a.id, { series: 5, confirm: again.json().error.details })).statusCode, 200);
     // Nor one that is no longer needed at all.
@@ -374,13 +387,13 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
 
   it('records which card was written, and what moved', async () => {
     const a = await create();
-    await create({ cardNumber: 'DEMO-JP002' });
+    const twin = await create({ cardNumber: 'DEMO-JP003' });
     await addSale(a.id);
     const to = { cardNumber: 'DEMO-JP003', rarity: 'holographic', series: 5 };
     const asked = (await put(a.id, to)).json().error.details;
     assert.equal((await put(a.id, { ...to, confirm: asked })).statusCode, 200);
     assert.equal((await audits()).at(-1),
-      `card.update card:${a.id} DEMO-JP001 relief -> DEMO-JP003 holographic, sales moved: 1, set DEMO series 6->5 (other cards: 1)`);
+      `card.update card:${a.id} DEMO-JP001 relief -> DEMO-JP003 holographic, sales moved: 1, series 6->5, card:${twin.id} DEMO-JP003 relief series 6->5`);
     const lone = await create({ cardNumber: 'MOCK-JP001' });
     await put(lone.id, { cardNumber: 'MOCK-JP001', series: 3 });
     assert.equal((await audits()).at(-1), `card.update card:${lone.id} MOCK-JP001 relief, series 6->3`);
@@ -525,7 +538,7 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
       'DEMO-JP001,relief,,,デモ,,,,',
       'DEMO-JP001,holographic,,示範龍,,,雷|龍,,',
       'MOCK-JP001,relief,3,模擬,,,,,',
-      'MOCK-JP002,relief,4,模擬二,,,,,',
+      'DEMO-JP001,holographic,4,模擬二,,,,,',
       'MOCK-JP003,relief,,模擬三,,,,,',
       'DEMO-JP001,relief,,,,x,,,',
       'bad,relief,6,x,,,,,',
@@ -538,9 +551,9 @@ describe('admin card catalogue', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_UR
       [d.totalRows, d.createdRows, d.updatedRows, d.unchangedRows, d.errorRows];
     assert.deepEqual(pick(data), [7, 3, 1, 0, 3], JSON.stringify(data.rowErrors));
     assert.deepEqual(data.rowErrors.map((e: any) => `${e.line}:${e.code}`),
-      ['5:SERIES_CONFLICT', '7:DUPLICATE_CARD', '8:INVALID_CARD_NUMBER']);
+      ['5:DUPLICATE_CARD', '7:DUPLICATE_CARD', '8:INVALID_CARD_NUMBER']);
     assert.deepEqual(data.changes.map((c: any) => c.field).sort(), ['names.ja', 'otherRarities']);
-    assert.deepEqual([data.fileName, data.dryRun], ['卡.csv', true]);
+    assert.deepEqual([data.fileName, data.dryRun, data.mixedSets], ['卡.csv', true, []]);
     assert.deepEqual([await count('card_prints'), await count('sets'), (await audits()).length], [1, 1, audited]);
 
     const done = (await importCards(rows)).json().data;

@@ -11,7 +11,7 @@ const { call } = useAdminApi()
 // ---------- what the catalogue already has under this number ----------
 const number = computed(() => readCardNumber(draft.value.cardNumber))
 const setCode = computed(() => number.value?.split('-')[0] ?? null)
-const found = shallowRef<{ number: string, siblings: AdminCard[], series: number | null } | null>(null)
+const found = shallowRef<{ number: string, siblings: AdminCard[], series: KnownSeries } | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
 let latest = 0
 async function look() {
@@ -27,19 +27,18 @@ async function look() {
   const others = (cards: AdminCard[] = []) => cards.filter((c) => c.id !== props.card?.id)
   const near = others((await list(numberQuery(wanted)))?.items)
   const siblings = near.filter((c) => sameNumber(c.cardNumber, wanted))
-  // The set can be anywhere in a long answer: the search also matches other codes and names.
-  let mate = near.find((c) => c.setCode === code)
-  for (let page = 1; !mate && mine === latest; page++) {
+  // All of the set, because it may have several series. The search also matches other codes and names.
+  const mates = [...siblings]
+  for (let page = 1; mine === latest; page++) {
     const data = await list(`${code}-`, page)
-    mate = others(data?.items).find((c) => c.setCode === code)
+    mates.push(...others(data?.items))
     if (!data || page >= data.pageCount) break
   }
   if (mine !== latest) return
-  const series = mate?.series ?? null
+  const series = knownSeries(wanted, mates)
   found.value = { number: wanted, siblings, series }
-  // Not a guess: one set belongs to one series, and the line below the field says where it comes from.
-  // A card alone in its set takes its own series back when its number does.
-  fillSeries(draft.value, code, series ?? (code === props.card?.setCode ? props.card.series : null))
+  // The line below the field says where it comes from.
+  fillSeries(draft.value, wanted, series, props.card)
 }
 watch(() => typedSetCode(draft.value.cardNumber), () => dropStaleSeries(draft.value))
 watch(number, () => {
@@ -62,6 +61,15 @@ function copyTwin() {
   Object.assign(draft.value, { zh: from.zh, ja: from.ja, en: from.en, aliases: from.aliases, glyph: from.glyph })
   document.getElementById('f-names.zh-TW')?.focus()
 }
+
+const seriesNote = computed(() => {
+  if (!known.value) return null
+  const { twin: same, inSet } = known.value.series
+  if (same) return draft.value.series === same ? `同卡號的另一種稀有度是第 ${same} 期，兩張一定同期。` : `同卡號的另一種稀有度目前是第 ${same} 期，兩張一定同期，改了會一起改，${verb.value}時會再問一次。`
+  if (inSet.length > 1) return `${setCode.value} 系列的卡分屬第 ${inSet.join('、')} 期，請照這張卡選。`
+  if (!inSet.length) return null
+  return draft.value.series === inSet[0] || !draft.value.series ? `${setCode.value} 系列的其他卡是第 ${inSet[0]} 期。` : `${setCode.value} 系列的其他卡是第 ${inSet[0]} 期，和這張不同，請確認。`
+})
 
 // Once the other rarity is listed there is only one true answer, so the choice is closed. What was
 // chosen before is kept, for when the number changes again.
@@ -152,7 +160,7 @@ async function submit() {
     busy.value = false
     if (answer.ok) {
       emit('saved', answer.data)
-      // Its series may have changed for the whole set.
+      // The series of its other rarity may have changed with it.
       found.value = null
       if (props.card) look()
       return
@@ -253,9 +261,7 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
         </label>
       </div>
       <AdminTheirs :value="theirs('series')" @take="take('series')" />
-      <p v-if="known?.series" class="sub">
-        {{ draft.series === known.series ? `${setCode} 系列是第 ${known.series} 期。` : `${setCode} 系列目前是第 ${known.series} 期。同系列的卡期別都一樣，改了會一起改，${verb}時會再問一次。` }}
-      </p>
+      <p v-if="seriesNote" class="sub">{{ seriesNote }}</p>
     </AdminField>
 
     <AdminField
@@ -308,7 +314,7 @@ const OTHERS = ['unknown', 'exist', 'none'] as const
       <p v-if="renewed" role="alert"><b>確認之前資料又變了，數字和剛才不一樣。</b>下面是目前的情況。</p>
       <ul class="ad-list">
         <li v-for="q in questions" :key="q.code">
-          <template v-if="q.code === 'CHANGES_SET_SERIES'">{{ q.setCode }} 系列從第 {{ q.fromSeries }} 期改成<b>第 {{ q.toSeries }} 期</b>。同系列其他 <b>{{ formatNumber(q.cardCount) }} 張卡</b>的期別會一起改。</template>
+          <template v-if="q.code === 'CHANGES_TWIN_SERIES'">同卡號的 <b>{{ q.cardNumber }} {{ RARITY_TEXT[q.rarity] }}</b> 會一起從第 {{ q.fromSeries }} 期改成<b>第 {{ q.toSeries }} 期</b>。</template>
           <template v-else>這張卡的 <b>{{ formatNumber(q.saleCount) }} 筆成交</b>會跟著變成 <b>{{ number }} {{ draft.rarity && RARITY_TEXT[draft.rarity] }}</b> 的成交。</template>
         </li>
       </ul>
