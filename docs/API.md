@@ -376,7 +376,7 @@
 順序與 `rows` 相同。
 - `state`：`new`；`recorded`（已有成交，`existingId` 是成交 id）；`pending`、`dismissed`（在待審清單，`existingId` 是待審 id）。不是 `new` 的列其餘欄位照樣提供，但不能再收錄。
 - `verdict`、`reasons` 來自 `parseTitle`，再加上卡名檢查：標題含目錄裡另一張卡的完整卡名時不算 `accepted`，改為 `needs_review` 加 `CARD_NAME_MISMATCH`（只有別張的卡名）或 `MULTIPLE_CARD_NAMES`（兩張以上的卡名）；標題有另一種稀有度的跡象（例如浮雕卡寫「ホロ」）時加 `RARITY_MISMATCH`。成交 CSV 匯入用同一個檢查。`accepted` 時 `cardId` 是確定的卡片；其他情況 `cardId` 一律是 `null`。
-- `candidates` 是可能的卡片，可能性高的在前，最多 6 張。`matchedBy`：`number`（卡號對到）、`name`（標題含目錄裡的卡名或俗稱）、`null`（沒有候選）。`doubtful` 為 `true` 表示建議不可靠（卡名只是更長名稱的一部分、標題有另一種稀有度的跡象、含多個卡名），一定要逐筆選，不可整組勾選。
+- `candidates` 是可能的卡片，可能性高的在前，最多 6 張。`matchedBy`：`number`（卡號對到）、`name`（標題含目錄裡的卡名或俗稱）、`null`（沒有候選）。`doubtful` 為 `true` 表示建議不可靠（卡名只是更長名稱的一部分、標題有另一種稀有度的跡象、含多個卡名、寫明是「マンガスタイル」等後來的復刻版），一定要逐筆選，不可整組勾選。
 
 ### `POST /admin/pastes`：收錄
 ```json

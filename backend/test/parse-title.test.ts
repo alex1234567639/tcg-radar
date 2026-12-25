@@ -197,6 +197,8 @@ describe('titles for review', () => {
     ['PSA10 アジア レリーフ SM-51', 'POSSIBLE_NON_JAPANESE'],
     ['PSA10 レリーフ SM-51 レプリカではありません', 'POSSIBLE_REPRINT'],
     ['PSA10 レリーフ SM-51 再録', 'POSSIBLE_REPRINT'],
+    ['PSA10 レリーフ SM-51 マンガスタイル カラー', 'POSSIBLE_REPRINT'],
+    ['PSA10 レリーフ SM-51 ORIGINAL ARTWORK DUEL SET', 'POSSIBLE_REPRINT'],
     ['PSA10 1st Edition レリーフ SM-51', 'POSSIBLE_NON_JAPANESE'],
     ['PSA10 レリーフ 青眼の白龍', 'CARD_NUMBER_NOT_FOUND'],
     ['PSA10 レリーフ SM51', 'CARD_NUMBER_UNCERTAIN'],

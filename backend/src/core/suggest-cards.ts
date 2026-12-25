@@ -2,6 +2,7 @@ import { findCardNumbers, findLooseCardNumbers, lookupPrints } from './card-numb
 import type { CardCatalogue, CardNumberMatch } from './card-number.ts';
 import { compareIds } from './ids.ts';
 import { normalizeText } from './normalize.ts';
+import { namesLaterPrinting } from './parse-title.ts';
 import type { NameLocale } from './search.ts';
 import type { CardPrint, ParseResult, Rarity } from './types.ts';
 
@@ -254,7 +255,8 @@ export function suggestCards(
   // The title has a number that no card here has: the names may just be alike.
   const contradicted = findCardNumbers(parsed.normalizedTitle).length > 0;
   const short = matches.some((m) => m.end - m.start <= SHORT_NAME);
-  return { cardIds, matchedBy: 'name', doubtful: loose || contradicted || short };
+  const later = namesLaterPrinting(parsed.normalizedTitle);
+  return { cardIds, matchedBy: 'name', doubtful: loose || contradicted || short || later };
 }
 
 /**
