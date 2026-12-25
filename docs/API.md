@@ -276,7 +276,7 @@
 - 工作階段是隨機權杖，放在 `HttpOnly`、`SameSite=Lax` 的 cookie（HTTPS 時加 `Secure`），資料庫只存雜湊值，7 天到期。不保存 GitHub 的 access token。
 - 每次請求都重新比對 `ADMIN_GITHUB_ID`，改了環境變數舊的工作階段就失效。
 - 所有寫入要帶標頭 `X-CSRF-Token`，值取自 `/admin/me`；`Origin` 與 `PUBLIC_ORIGIN` 不同時拒絕。兩者都回 403。
-- 寫入動作記在 `admin_audit_log`：時間、GitHub ID、動作、對象。與寫入同一個交易。
+- 寫入動作記在 `admin_audit_log`：時間、GitHub ID、動作、對象。與寫入同一個交易。卡片的對象寫出卡號與稀有度，刪除後仍查得出是哪張；改了卡號或稀有度時寫出前後兩者。
 - 後台回應一律 `Cache-Control: no-store`。
 
 後台回應與公開端點用同一個外層。`meta.isDemo` 是站台的資料種類，不代表清單內每一項。
@@ -316,7 +316,7 @@
 - `totalRows` 等於後四項相加。`dryRun` 時 `id` 為 `null`。
 - 每一列的去向：有完整卡片欄位就直接對目錄；只有標題就交給 `parseTitle`。`accepted` 寫入成交；`needs_review` 與 `rejected` 進待審清單；格式錯誤只列在 `rowErrors`。
 - 商品編號已存在（檔案內、成交紀錄或待處理的待審項目）為 `DUPLICATE_LISTING`；有卡片欄位但目錄沒有這張卡為 `UNKNOWN_CARD`。
-- 檔案本身不能讀（空檔、缺欄位、表頭錯誤）：422，`details` 為 `{ "line", "code", "column" }`，什麼都不寫入。
+- 檔案本身不能讀（空檔、缺欄位、表頭錯誤、表頭不是 UTF-8 時的 `INVALID_ENCODING`）：422，`details` 為 `{ "line", "code", "column" }`，什麼都不寫入。
 - 一次匯入在同一個交易內完成。停用的平台視為 `UNKNOWN_PLATFORM`。
 
 ### `GET /admin/imports?isDemo=&limit=&cursor=`、`GET /admin/imports/{id}`
@@ -364,10 +364,12 @@
   "plateGlyph": "星", "plateGlyphOverride": null,
   "otherRarities": "unknown",
   "image": null,
-  "saleCount": 3
+  "saleCount": 3,
+  "version": "9f2c…"
 }
 ```
 以上稱為 `AdminCard`。
+- `version` 是這張卡可編輯內容（含系列期別）的摘要，內容一變就不同；不含成交筆數。
 - `plateGlyph` 是實際顯示的代表字；`plateGlyphOverride` 是站主指定的字，`null` 表示用繁中卡名第一個字。
 - `otherRarities`：這個卡號有沒有印過別的稀有度（含本站不收錄的），`none`、`exist`、`unknown`。只有 `none` 時，沒寫稀有度的標題才會自動收錄（`SPEC.md`「標題解析」）。
 - 同卡號的另一種稀有度已在目錄時一定是 `exist`：新增第二種時兩張都改成 `exist`，送 `unknown` 也記成 `exist`；送 `none` 和目錄矛盾，回 422 `OTHER_RARITY_EXISTS`。
@@ -387,14 +389,16 @@
   "cardNumber": "TDGS-JP040", "series": 6, "rarity": "relief",
   "names": { "zh-TW": "…", "ja": "…", "en": null },
   "aliases": [], "plateGlyphOverride": null, "otherRarities": "unknown",
+  "version": "9f2c…",
   "confirm": []
 }
 ```
 - 整張取代，每欄都要送。201／200 回傳 `AdminCard`。
+- `version` 只有 `PUT` 要送，是載入時拿到的值。卡片在那之後被改過就回 409 `CARD_CHANGED`，`details` 為 `[{ "card": "AdminCard（目前內容）" }]`，什麼都不寫入。
 - 三個語系至少要有一個卡名。卡號接受全形、小寫，存成標準寫法；沒寫 `JP` 的卡號照原樣保存（早期卡號本來就沒有）。
 - 422 的 `details` 每項為 `{ "field", "code", "value" }`。`field` 是 `cardNumber`、`series`、`rarity`、`names.zh-TW`、`names.ja`、`names.en`、`aliases`、`plateGlyphOverride`、`otherRarities`、`confirm`；`code` 是 `MISSING_VALUE`、`MISSING_NAME`、`INVALID_CARD_NUMBER`、`INVALID_SERIES`、`INVALID_RARITY`、`INVALID_GLYPH`、`INVALID_OTHER_RARITIES`、`OTHER_RARITY_EXISTS`、`INVALID_TEXT`（含控制字元或太長：卡名與俗稱 200 字，俗稱最多 20 個）、`INVALID_VALUE`。
 - 卡號與稀有度已存在：409 `DUPLICATE_CARD`，`details` 為 `[{ "cardId": "12" }]`。
-- 會影響其他資料的修改要再確認一次：409 `CONFIRMATION_REQUIRED`，什麼都不寫入。把 `details` 內的 `code` 全部放進 `confirm` 重送才會執行。
+- 會影響其他資料的修改要再確認一次：409 `CONFIRMATION_REQUIRED`，什麼都不寫入。把 `details` 原樣放進 `confirm` 重送才會執行；內容和當下的情況不同（例如張數變了）就再回一次 409。
   - `CHANGES_SET_SERIES`：`{ "code", "setCode", "fromSeries", "toSeries", "cardCount" }`，同系列其他 `cardCount` 張卡的期別會一起改。系列底下沒有其他卡時直接改，不必確認。
   - `MOVES_SALES`：`{ "code", "saleCount" }`，改了卡號或稀有度，而這張卡已有成交。
 
@@ -402,16 +406,17 @@
 204。已有成交的卡不能刪：409 `CARD_HAS_SALES`，`details` 為 `[{ "saleCount": 3 }]`。
 
 ### `POST /admin/cards/imports`：卡片 CSV
-`multipart/form-data`：`file`（UTF-8 CSV，5 MB 內）、`dryRun`（規則同成交匯入）。欄位名稱見 `backend/README.md`。
+`multipart/form-data`：`file`（UTF-8 CSV，5 MB 內）、`dryRun`（規則同成交匯入）、`planHash`（真正匯入時必填，取自 `dryRun` 的回應）。欄位名稱見 `backend/README.md`。
 ```json
 {
-  "fileName": "cards.csv", "dryRun": true,
+  "fileName": "cards.csv", "dryRun": true, "planHash": "51ab…",
   "totalRows": 20, "createdRows": 12, "updatedRows": 3, "unchangedRows": 4, "errorRows": 1,
   "changes": [{ "line": 5, "cardId": "12", "cardNumber": "TDGS-JP040", "rarity": "relief", "field": "names.en", "from": null, "to": "…" }],
   "rowErrors": [{ "line": 7, "endLine": 7, "code": "INVALID_SERIES", "column": "series", "value": "9" }],
   "ignoredColumns": []
 }
 ```
+- 一定要先檢查再匯入。`planHash` 是這份檔案對當時目錄會造成的全部變更的摘要（含被改掉的原內容）。匯入時算出來不同，代表目錄或檔案在檢查後變了：409 `PLAN_CHANGED`，什麼都不寫入，重新檢查即可。
 - 卡號與稀有度已在目錄就更新，否則新增。**空白欄位表示不改**，匯入不會清除資料；要清除請用單張編輯。`aliases` 有填就整組取代。
 - 期別在系列已存在時可以不填。和既有系列（或檔案內同系列其他列）不同時是列錯誤 `SERIES_CONFLICT`，不會改系列。
 - 列錯誤代碼是上面的欄位代碼，加上成交匯入的 `COLUMN_COUNT_MISMATCH`、`INVALID_ENCODING`、`STRAY_QUOTE`、`UNTERMINATED_QUOTE`；`column` 用上面的 `field` 名稱。
