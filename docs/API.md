@@ -370,11 +370,12 @@
 以上稱為 `AdminCard`。
 - `plateGlyph` 是實際顯示的代表字；`plateGlyphOverride` 是站主指定的字，`null` 表示用繁中卡名第一個字。
 - `otherRarities`：這個卡號有沒有印過別的稀有度（含本站不收錄的），`none`、`exist`、`unknown`。只有 `none` 時，沒寫稀有度的標題才會自動收錄（`SPEC.md`「標題解析」）。
-- 同卡號的另一種稀有度已在目錄時一定是 `exist`：新增第二種時兩張都改成 `exist`；硬要設成 `none` 或 `unknown` 回 422 `OTHER_RARITY_EXISTS`。
+- 同卡號的另一種稀有度已在目錄時一定是 `exist`：新增第二種時兩張都改成 `exist`，送 `unknown` 也記成 `exist`；送 `none` 和目錄矛盾，回 422 `OTHER_RARITY_EXISTS`。
+- 有寫與沒寫 `JP` 的同號（`DEMO-JP001`、`DEMO-001`）視為同一個卡號，不能並存。
 - `saleCount` 含示範與真實。
 
 ### `GET /admin/cards`
-參數：`q`（規則同公開搜尋）、`series`、`rarity`、`missing`（`zh-TW`、`ja`、`en`、`otherRarities`，找出缺資料的卡）、`page`（每頁 50）。依卡號、稀有度排序；有 `q` 時依搜尋排序。
+參數：`q`（規則同公開搜尋）、`series`、`rarity`、`missing`（`zh-TW`、`ja`、`en`、`otherRarities`，找出缺資料的卡；後三者可用逗號給多個值，`missing` 多值是同時缺）、`page`（每頁 50）。依卡號、稀有度排序；有 `q` 時依搜尋排序。
 `{ "total", "page", "pageSize", "pageCount", "items": ["AdminCard"] }`
 
 ### `GET /admin/cards/{id}`
@@ -413,6 +414,7 @@
 ```
 - 卡號與稀有度已在目錄就更新，否則新增。**空白欄位表示不改**，匯入不會清除資料；要清除請用單張編輯。`aliases` 有填就整組取代。
 - 期別在系列已存在時可以不填。和既有系列（或檔案內同系列其他列）不同時是列錯誤 `SERIES_CONFLICT`，不會改系列。
+- 列錯誤代碼是上面的欄位代碼，加上成交匯入的 `COLUMN_COUNT_MISMATCH`、`INVALID_ENCODING`、`STRAY_QUOTE`、`UNTERMINATED_QUOTE`；`column` 用上面的 `field` 名稱。
 - 新卡至少要有一個卡名。檔案內同卡號同稀有度重複是 `DUPLICATE_CARD`，第二列起算錯誤。
 - `totalRows` 等於後四項相加。`changes` 只列更新既有卡片的欄位，最多 1000 筆；`rowErrors`、`ignoredColumns` 的上限與檔案層級錯誤同成交匯入。
 - 同一個交易內完成，有錯誤的列略過，其他列照樣寫入。

@@ -1,7 +1,12 @@
 import { formatCardNumber, parseCardNumber } from './card-number.ts';
+import { clean, openTable, parseRarity, shorten, MAX_ROW_ERRORS } from './csv.ts';
+import type { CsvRecord, FileError, RecordErrorCode } from './csv.ts';
 import { makeDate, toTokyoDate } from './dates.ts';
 import { isValidGrade } from './grades.ts';
 import type { Grade, GradingCompany, Platform, Rarity, TokyoDate } from './types.ts';
+
+export { MAX_ROW_ERRORS, parseCsv } from './csv.ts';
+export type { CsvRecord, CsvSyntaxError, FileError, FileErrorCode } from './csv.ts';
 
 // The core is typechecked without DOM or Node types; both runtimes provide this global.
 declare const URL: new (input: string) => {
@@ -10,80 +15,6 @@ declare const URL: new (input: string) => {
   username: string;
   password: string;
 };
-
-// ---------- CSV ----------
-
-export type CsvSyntaxError = 'UNTERMINATED_QUOTE' | 'STRAY_QUOTE';
-
-export interface CsvRecord {
-  /** Physical 1-based lines; a quoted field may span several. */
-  line: number;
-  endLine: number;
-  fields: string[];
-  error: CsvSyntaxError | null;
-}
-
-/** RFC 4180. Accepts CRLF, LF and CR line ends. Blank lines are returned as records with one empty field. */
-export function parseCsv(input: string): CsvRecord[] {
-  return [...csvRecords(input)];
-}
-
-/** parseCsv one record at a time, so that a file of millions of bad rows is never held as objects. */
-function* csvRecords(input: string): Generator<CsvRecord, void, undefined> {
-  const text = input.replace(/^\uFEFF/, '');
-  let i = 0;
-  let line = 1;
-
-  const newlineLength = (at: number): number =>
-    text[at] === '\r' ? (text[at + 1] === '\n' ? 2 : 1) : text[at] === '\n' ? 1 : 0;
-
-  while (i < text.length) {
-    const record: CsvRecord = { line, endLine: line, fields: [], error: null };
-    for (;;) {
-      // Fields are sliced out whole: appending a character at a time costs many times their size.
-      let field = '';
-      const quoted = text[i] === '"';
-      if (quoted) {
-        let start = ++i;
-        for (;;) {
-          if (i >= text.length) {
-            record.error = 'UNTERMINATED_QUOTE';
-            break;
-          }
-          if (text[i] === '"') {
-            if (text[i + 1] !== '"') break;
-            field += text.slice(start, i + 1);
-            i += 2;
-            start = i;
-            continue;
-          }
-          const nl = newlineLength(i);
-          if (nl > 0) line++;
-          i += nl || 1;
-        }
-        field += text.slice(start, i);
-        if (i < text.length) i++;
-      }
-      // Unquoted text, or characters wrongly following a closing quote.
-      const start = i;
-      while (i < text.length && text[i] !== ',' && newlineLength(i) === 0) {
-        if (text[i] === '"' || quoted) record.error ??= 'STRAY_QUOTE';
-        i++;
-      }
-      field += text.slice(start, i);
-      record.fields.push(field);
-      if (text[i] !== ',') break;
-      i++;
-    }
-    record.endLine = line;
-    const nl = newlineLength(i);
-    if (nl > 0) line++;
-    i += nl;
-    yield record;
-  }
-}
-
-// ---------- sales import ----------
 
 const COLUMN_ALIASES = {
   soldOn: ['sold_on', '成交日', '落札日'],
@@ -99,14 +30,10 @@ const COLUMN_ALIASES = {
 } as const;
 
 export type ImportColumn = keyof typeof COLUMN_ALIASES;
-const COLUMNS = Object.keys(COLUMN_ALIASES) as ImportColumn[];
 const REQUIRED: readonly ImportColumn[] = ['soldOn', 'price', 'platform', 'listingId', 'url'];
 
-export type FileErrorCode = 'EMPTY_FILE' | 'MALFORMED_HEADER' | 'MISSING_COLUMN' | 'DUPLICATE_COLUMN';
 export type RowErrorCode =
-  | CsvSyntaxError
-  | 'COLUMN_COUNT_MISMATCH'
-  | 'INVALID_ENCODING'
+  | RecordErrorCode
   | 'MISSING_VALUE'
   | 'INVALID_DATE'
   | 'FUTURE_DATE'
@@ -120,12 +47,6 @@ export type RowErrorCode =
   | 'INVALID_GRADING_COMPANY'
   | 'INVALID_GRADE'
   | 'DUPLICATE_LISTING';
-
-export interface FileError {
-  line: number;
-  code: FileErrorCode;
-  column: string | null;
-}
 
 export interface RowError {
   line: number;
@@ -155,10 +76,6 @@ export interface ImportOptions {
   knownPlatforms: Iterable<Platform>;
 }
 
-/** A file full of bad rows must not turn into a huge response and database row. */
-export const MAX_ROW_ERRORS = 1000;
-const MAX_ERROR_VALUE_LENGTH = 200;
-
 export interface ImportResult {
   rows: ImportRow[];
   /** The first MAX_ROW_ERRORS only; failedRowCount counts every failed row. File errors and ignored columns are capped alike. */
@@ -173,8 +90,6 @@ export interface ImportResult {
 
 const MAX_PRICE = 2_147_483_647; // PostgreSQL integer
 const EARLIEST = '1999-01-01';
-
-const clean = (s: string): string => s.normalize('NFKC').trim();
 
 export function parseImportDate(input: string): TokyoDate | null {
   const s = clean(input);
@@ -202,35 +117,6 @@ export function isHttpUrl(input: string): boolean {
   }
 }
 
-function parseRarity(input: string): Rarity | null {
-  const s = clean(input).toLowerCase();
-  if (['relief', 'レリーフ', '浮雕'].includes(s)) return 'relief';
-  if (['holographic', 'ホログラフィックレア', 'ホログラフィック', '雷射'].includes(s)) return 'holographic';
-  return null;
-}
-
-function readHeader(record: CsvRecord): {
-  positions: Map<ImportColumn, number>;
-  ignored: string[];
-  errors: FileError[];
-} {
-  const positions = new Map<ImportColumn, number>();
-  const ignored: string[] = [];
-  const errors: FileError[] = [];
-  if (record.error) errors.push({ line: record.line, code: 'MALFORMED_HEADER', column: null });
-  record.fields.forEach((raw, i) => {
-    const name = clean(raw).toLowerCase();
-    const column = COLUMNS.find((c) => COLUMN_ALIASES[c].some((a) => a.toLowerCase() === name));
-    if (!column) ignored.push(raw);
-    else if (positions.has(column)) errors.push({ line: record.line, code: 'DUPLICATE_COLUMN', column: raw });
-    else positions.set(column, i);
-  });
-  for (const c of REQUIRED) {
-    if (!positions.has(c)) errors.push({ line: record.line, code: 'MISSING_COLUMN', column: COLUMN_ALIASES[c][0] });
-  }
-  return { positions, ignored, errors };
-}
-
 export function importSalesCsv(text: string, options: ImportOptions): ImportResult {
   const result: ImportResult = {
     rows: [],
@@ -244,27 +130,15 @@ export function importSalesCsv(text: string, options: ImportOptions): ImportResu
   const today = toTokyoDate(options.now);
   const platforms = new Set(options.knownPlatforms);
 
-  // Spreadsheets leave rows of empty cells (",,,,") after the data; those are blank lines too.
-  function* filledRecords() {
-    for (const r of csvRecords(text)) {
-      if (!r.error && r.fields.every((f) => f.trim() === '')) result.blankLines.push(r.line);
-      else yield r;
-    }
-  }
-  const records = filledRecords();
-  const header = records.next().value;
-  if (!header) {
-    result.fileErrors.push({ line: 1, code: 'EMPTY_FILE', column: null });
-    return result;
-  }
-  const { positions, ignored, errors } = readHeader(header);
-  result.ignoredColumns = ignored.slice(0, MAX_ROW_ERRORS);
+  const table = openTable(text, COLUMN_ALIASES, REQUIRED, (line) => result.blankLines.push(line));
+  result.fileErrors = table.fileErrors;
+  result.ignoredColumns = table.ignoredColumns;
 
   const seen = new Set<string>();
-  for (const record of records) {
+  for (const record of table.records) {
     result.totalRows++;
     // Without a usable header no row can be read; the file error accounts for all of them.
-    if (errors.length > 0) {
+    if (table.fileErrors.length > 0) {
       result.failedRowCount++;
       continue;
     }
@@ -283,7 +157,6 @@ export function importSalesCsv(text: string, options: ImportOptions): ImportResu
     result.failedRowCount++;
     result.rowErrors.push(...found.slice(0, MAX_ROW_ERRORS - result.rowErrors.length));
   }
-  result.fileErrors = errors.slice(0, MAX_ROW_ERRORS);
   return result;
 
   function fail(
@@ -293,18 +166,15 @@ export function importSalesCsv(text: string, options: ImportOptions): ImportResu
     column: ImportColumn | null = null,
     value: string | null = null,
   ): void {
-    into.push({ line: record.line, endLine: record.endLine, code, column, value: value?.slice(0, MAX_ERROR_VALUE_LENGTH) ?? null });
+    into.push({ line: record.line, endLine: record.endLine, code, column, value: value === null ? null : shorten(value) });
   }
 
   function readRow(record: CsvRecord, found: RowError[]): ImportRow | null {
     const bad = (code: RowErrorCode, column: ImportColumn, value: string) => fail(found, record, code, column, value);
-    if (record.error) fail(found, record, record.error);
-    else if (record.fields.length !== header!.fields.length) fail(found, record, 'COLUMN_COUNT_MISMATCH');
-    // Replacement characters mean the file was decoded with the wrong encoding.
-    if (record.fields.some((f) => f.includes('\uFFFD'))) fail(found, record, 'INVALID_ENCODING');
+    for (const code of table.check(record)) fail(found, record, code);
     if (found.length > 0) return null;
 
-    const get = (c: ImportColumn): string => record.fields[positions.get(c) ?? -1]?.trim() ?? '';
+    const get = (c: ImportColumn): string => table.get(record, c);
     for (const c of REQUIRED) if (get(c) === '') bad('MISSING_VALUE', c, '');
 
     const soldOn = parseImportDate(get('soldOn'));

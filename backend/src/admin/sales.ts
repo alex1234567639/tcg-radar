@@ -111,6 +111,10 @@ export function registerSaleRoutes(app: FastifyInstance, ctx: AppContext): void 
     const sale = await readNewSale(ctx, request.body);
     const created = await transaction(ctx.adminPool, async (db) => {
       await lockSaleWrites(db);
+      // The card can have been deleted since the body was read; card writes take the same lock.
+      if ((await db.query('SELECT 1 FROM card_prints WHERE id = $1', [sale.cardPrintId])).rowCount !== 1) {
+        throw invalid([fieldError('cardId', 'UNKNOWN_CARD', sale.cardPrintId)]);
+      }
       const [row] = await insertSales(db, [sale]);
       if (!row) throw duplicateListing(sale.listingId, await findSaleId(db, sale.platformId, sale.listingId));
       // Checked under the lock that imports also take; throwing rolls the insert back.

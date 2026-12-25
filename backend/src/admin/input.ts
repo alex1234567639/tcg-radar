@@ -45,7 +45,12 @@ export interface FieldError {
 }
 
 export function fieldError(field: string, code: string, value: unknown): FieldError {
-  const text = value === undefined || value === null ? null : typeof value === 'string' ? value : JSON.stringify(value);
+  let text: string | null = null;
+  if (typeof value === 'string') text = value;
+  else if (value !== undefined && value !== null) {
+    // Deeply nested JSON parses but overflows the stack when written back.
+    try { text = JSON.stringify(value); } catch {}
+  }
   return { field, code, value: text?.slice(0, 200) ?? null };
 }
 

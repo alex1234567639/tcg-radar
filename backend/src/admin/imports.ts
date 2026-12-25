@@ -8,11 +8,10 @@ import { envelope, type AppContext } from '../http/context.ts';
 import { ApiError } from '../http/errors.ts';
 import { requireSession } from './auth.ts';
 import { audit, insertSales, loadCatalogue, lockSaleWrites, transaction, type NewSale } from './db.ts';
-import {
-  choice, encodeCursor, fieldError, invalid, isId, isListingId, isStorableUrl, page, type FieldError, type Query,
-} from './input.ts';
+import { choice, encodeCursor, invalid, isId, isListingId, isStorableUrl, page, type Query } from './input.ts';
+import { MAX_CSV_BYTES, readMultipart } from './upload.ts';
 
-export const MAX_CSV_BYTES = 5 * 1024 * 1024;
+export { MAX_CSV_BYTES };
 
 type ImportRowError = Omit<RowError, 'code'> & { code: RowError['code'] | 'UNKNOWN_CARD' };
 
@@ -24,57 +23,11 @@ interface Upload {
 }
 
 async function readUpload(request: FastifyRequest): Promise<Upload> {
-  const fields = new Map<string, string>();
-  let file: { bytes: Buffer; name: string } | null = null;
-  // Anything unexpected refuses the whole request: a misspelt or lost dryRun would otherwise write.
-  const errors: FieldError[] = [];
-  const seen = new Set<string>();
-  try {
-    for await (const part of request.parts()) {
-      const name = part.fieldname;
-      const known = part.type === 'file' ? name === 'file' : name === 'isDemo' || name === 'dryRun';
-      const problem = !known ? 'UNKNOWN_FIELD' : seen.has(name) ? 'DUPLICATE_FIELD' : null;
-      seen.add(name);
-      if (problem) {
-        errors.push(fieldError(name, problem, null));
-        if (part.type === 'file') part.file.resume();
-      } else if (part.type === 'file') {
-        file = { bytes: await part.toBuffer(), name: part.filename };
-      } else if (part.valueTruncated) {
-        errors.push(fieldError(name, 'TRUNCATED_VALUE', null));
-      } else if (typeof part.value !== 'string') {
-        errors.push(fieldError(name, 'INVALID_VALUE', null));
-      } else {
-        fields.set(name, part.value);
-      }
-    }
-  } catch (error) {
-    if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
-      throw new ApiError('FILE_TOO_LARGE', `The CSV is larger than ${MAX_CSV_BYTES} bytes`);
-    }
-    throw new ApiError('INVALID_PARAMETER', 'Malformed multipart request');
-  }
-
-  if (errors.length > 0) throw invalid(errors);
-  const flag = (name: string, fallback: string | null) => {
-    const value = fields.get(name) ?? fallback;
-    if (value !== 'true' && value !== 'false') {
-      errors.push(fieldError(name, 'MISSING_VALUE', value));
-    }
-    return value === 'true';
-  };
-  const isDemo = flag('isDemo', null);
-  const dryRun = flag('dryRun', 'false');
-  if (!file) errors.push(fieldError('file', 'MISSING_VALUE', null));
-  if (errors.length > 0 || !file) throw invalid(errors);
-  return {
-    // Bytes that are not UTF-8 become U+FFFD, which the importer reports as INVALID_ENCODING for that
-    // row. NUL, which PostgreSQL cannot store, is treated the same way.
-    text: new TextDecoder().decode(file.bytes).replaceAll('\0', '\uFFFD'),
-    fileName: file.name.replace(/[\p{Cc}\p{Cs}]/gu, '').slice(0, 255) || null,
-    isDemo,
-    dryRun,
-  };
+  const form = await readMultipart(request, ['isDemo', 'dryRun']);
+  const isDemo = form.flag('isDemo', null);
+  const dryRun = form.flag('dryRun', 'false');
+  if (form.errors.length > 0) throw invalid(form.errors);
+  return { text: form.text(), fileName: form.fileName(), isDemo, dryRun };
 }
 
 const listingKey = (platform: string, listingId: string) => JSON.stringify([platform, listingId]);

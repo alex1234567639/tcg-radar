@@ -43,7 +43,9 @@ psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql
 | `parse-title.ts` | 標題解析：`accepted`／`needs_review`／`rejected` |
 | `dates.ts` | 東京日期計算 |
 | `stats.ts` | 成交統計 |
-| `import-csv.ts` | CSV 解析與逐列驗證 |
+| `csv.ts` | CSV 解析、表頭對應、稀有度文字，成交與卡片匯入共用 |
+| `import-csv.ts` | 成交 CSV 逐列驗證 |
+| `import-cards.ts` | 單張卡片驗證、卡片 CSV 與目錄比對 |
 | `dataset.ts` | 示範與真實資料分開，混用時丟出錯誤 |
 | `search.ts` | 卡片搜尋、排序、相符欄位與底線範圍 |
 | `list-query.ts` | 列表網址的解析與產生、分數代號 |
@@ -56,8 +58,32 @@ psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql
 卡片目錄的 `otherRarities` 表示同一卡號是否還有其他稀有度，包含本站不收錄的。
 標題沒寫稀有度時，只有值為 `none` 才會自動通過，其餘進人工審核。
 
-CSV 必填欄位：`sold_on`、`price_jpy`、`platform`、`listing_id`、`url`。
+成交 CSV 必填欄位：`sold_on`、`price_jpy`、`platform`、`listing_id`、`url`。
 另外需要 `title`，或完整的 `card_number`、`rarity`、`grading_company`、`grade`。
+
+## 卡片 CSV 欄位
+
+UTF-8，第一列是欄名，不分大小寫與欄位順序。必填欄只有 `card_number`、`rarity`；其他欄可以整欄不放，效果同空白。端點見 `../docs/API.md`「卡片 CSV」。
+
+| 欄名 | 也接受 | 內容 |
+| --- | --- | --- |
+| `card_number` | 卡號、カード番号 | 接受全形、小寫；只收日文版（`JP` 或沒寫地區） |
+| `rarity` | 稀有度、レアリティ | `relief`、浮雕、レリーフ；`holographic`、雷射、ホログラフィックレア |
+| `series` | 期別、期 | `6`、`6期`、`第6期`、`第 6 期`，2 至 7 |
+| `name_zh` | 中文名、繁中卡名 | 最多 200 字 |
+| `name_ja` | 日文名 | 同上 |
+| `name_en` | 英文名 | 同上 |
+| `aliases` | 俗稱 | 以 `\|` 或 `｜` 分隔，每個最多 200 字，最多 20 個；填了就整組取代 |
+| `plate_glyph` | 代表字 | 一個字 |
+| `other_rarities` | 其他稀有度 | `none`、沒有、無、なし；`exist`、有、あり；`unknown`、不確定、不明、未知 |
+
+- **空白表示不改**。新卡沒填 `other_rarities` 時是 `unknown`。
+- 由上往下逐列處理，每列對照「目錄加上前面通過的列」，等於依序手動輸入。錯誤列完全不算數：不佔用卡號、不決定系列期別，也不算另一種稀有度。
+- 新系列的期別由第一個通過的列決定，那一列必須填 `series`，後面的列可以不填。
+- 有寫 `JP` 與沒寫的同號同稀有度視為同一張卡（`cardKey()`），因為沒寫 `JP` 的成交卡號會同時對到兩者。更新時卡號維持目錄既有的寫法。
+- 同卡號的另一種稀有度已在目錄或前面的列時，這一列與那張卡都是 `exist`；寫 `unknown` 也一樣；明寫 `none` 是錯誤 `OTHER_RARITY_EXISTS`。
+- 俗稱只有順序不同不算更改；空白與重複（不分全半形、大小寫）的俗稱自動略過。
+- 列錯誤的 `column` 與更改的 `field` 用 API 欄位名（`cardNumber`、`names.zh-TW`、`plateGlyphOverride`…），整列無法讀取時 `column` 為 `null`。
 
 ## 統計定義
 
@@ -114,13 +140,17 @@ GRANT SELECT ON games, sets, card_prints, card_names, card_aliases, public_card_
 
 GRANT SELECT ON games, sets, card_prints, card_names, card_aliases, public_card_images, platforms TO tcg_admin;
 GRANT SELECT, INSERT ON sales TO tcg_admin;
+-- 卡片目錄（後台的新增、修改、刪除與卡片 CSV）
+GRANT INSERT, UPDATE ON sets TO tcg_admin;
+GRANT INSERT, UPDATE, DELETE ON card_prints, card_names TO tcg_admin;
+GRANT INSERT, DELETE ON card_aliases TO tcg_admin;
 GRANT SELECT, INSERT, UPDATE ON import_batches, review_queue TO tcg_admin;
 GRANT SELECT, INSERT, DELETE ON admin_sessions TO tcg_admin;
 GRANT INSERT ON admin_audit_log TO tcg_admin;
 GRANT SELECT, INSERT, UPDATE ON exchange_rates TO tcg_admin;  -- 匯率更新
 ```
 
-公開角色讀不到 `card_images`、工作階段、紀錄與待審清單。後台角色不能修改或刪除稽核紀錄，也讀不到 `card_images`。
+公開角色讀不到 `card_images`、工作階段、紀錄與待審清單。後台角色不能修改或刪除稽核紀錄，也讀不到 `card_images`。刪除卡片時，`card_names`、`card_aliases`、`card_images` 的列由外鍵連帶刪除，不需要另外授權。
 
 **CSV 上限**：5 MB（`src/admin/imports.ts` 的 `MAX_CSV_BYTES`）。商品編號最長 200 字、網址 2000 字、標題與備註 1000 字（手動輸入）。
 
