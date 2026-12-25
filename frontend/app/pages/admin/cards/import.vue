@@ -33,7 +33,7 @@ function linked(r: CardImportRecord): string | null {
 }
 // Allowed, because a few sets were really used again in a later series, but usually a typing error.
 const mixed = (r: CardImportRecord): string | null => (r.mixedSets.length
-  ? `${r.mixedSets.map((s) => `${s.setCode}（第 ${s.series.join('、')} 期）`).join('、')} 同一個系列代號有不同期別。BPT、SDX 本來就是這樣，其他的多半是填錯，請確認。`
+  ? `同一個系列代號有不同期別：${r.mixedSets.map((s) => `${s.setCode}（第 ${s.series.join('、')} 期）`).join('、')}。BPT、SDX 本來就是這樣，其他的多半是填錯，請確認。`
   : null)
 const again = '改好後可以整個檔案重新上傳，已經匯入的列會算成「沒有變動」。'
 
