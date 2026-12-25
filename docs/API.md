@@ -351,6 +351,46 @@
 ### `POST /admin/reviews/{id}/dismiss`
 `{ "note": "重複" }`，`note` 可省略。200 回傳更新後的項目，紀錄保留。
 
+### 約略成交日
+`soldOnApprox`（布林值）表示 `soldOn` 是約略日期。`Sale`、待審項目都帶這個欄位；公開頁要在日期前寫「約」。手動新增可省略（預設 `false`）；CSV 沒有這個欄位，一律 `false`。統計照 `soldOn` 計算，不另外處理。
+
+### `POST /admin/pastes/preview`：檢查貼上的成交
+貼上的內容由瀏覽器解析（`backend/src/core/paste-listings.ts`），只送出讀到的成交，原始內容不離開瀏覽器。什麼都不寫入。
+```json
+{ "rows": [{ "platformId": "mercari", "listingId": "m123", "title": "…", "priceJpy": 198000, "soldOn": "2026-12-23", "soldOnApprox": false }] }
+```
+- 1 至 500 列；同平台同商品編號在一次請求內不可重複。`soldOn` 可為 `null`（還不知道日期），這時 `soldOnApprox` 為 `false`。格式不合 422，`details` 每項為 `{ "row", "field", "code", "value" }`，`row` 從 0 起算。
+- 不收網址：網址由平台與商品編號組成。只支援貼上功能認得的平台（`mercari`、`yahoo_auction`、`snkrdunk`），其他回 422 `UNKNOWN_PLATFORM`。
+
+```json
+{
+  "items": [{
+    "state": "new", "existingId": null,
+    "verdict": "needs_review", "reasons": ["CARD_NUMBER_NOT_FOUND"],
+    "grade": "PSA-10", "cardId": null,
+    "candidates": ["CardSummary"], "matchedBy": "name"
+  }]
+}
+```
+順序與 `rows` 相同。
+- `state`：`new`；`recorded`（已有成交，`existingId` 是成交 id）；`pending`、`dismissed`（在待審清單，`existingId` 是待審 id）。不是 `new` 的列其餘欄位照樣提供，但不能再收錄。
+- `verdict`、`reasons` 來自 `parseTitle`。`accepted` 時 `cardId` 是確定的卡片；其他情況 `cardId` 一律是 `null`。
+- `candidates` 是可能的卡片，可能性高的在前，最多 6 張。`matchedBy`：`number`（卡號對到）、`name`（標題含目錄裡的卡名或俗稱）、`null`（沒有候選）。
+
+### `POST /admin/pastes`：收錄
+```json
+{
+  "isDemo": false,
+  "sales": [{ "platformId": "mercari", "listingId": "m123", "title": "…", "priceJpy": 198000, "soldOn": "2026-12-23", "soldOnApprox": true, "cardId": "12", "grade": "PSA-10" }],
+  "reviews": [{ "platformId": "mercari", "listingId": "m124", "title": "…", "priceJpy": 5000, "soldOn": "2026-12-23", "soldOnApprox": true }],
+  "dismissed": []
+}
+```
+- `sales` 直接成為成交，卡片與分數由站主確認過。`reviews` 進待審清單。`dismissed` 直接記成已略過，之後再貼到同一筆就不會再出現。三者合計 1 至 500 列，三者之間也不可重複，`soldOn` 都必填。
+- 同一個交易內完成，全部成功或全部不寫入。201 回傳與 `POST /admin/imports` 相同形狀的匯入紀錄，`source` 為 `paste`、`fileName` 為 `null`；`acceptedRows`、`reviewRows`、`rejectedRows` 依序是三者的列數。
+- 422 的 `details` 每項為 `{ "list", "row", "field", "code", "value" }`，`list` 是 `sales`、`reviews`、`dismissed`。
+- 有任何一筆在檢查之後已被收錄或處理：409 `DUPLICATE_LISTING`，`details` 為 `[{ "list", "row", "state", "existingId" }]`，重新檢查即可。
+
 ## 卡片目錄端點
 
 規則同「登入」與「寫入的共通規則」的驗證、CSRF、稽核；卡片不分示範或真實，所以沒有 `isDemo`。
