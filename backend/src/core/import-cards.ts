@@ -144,7 +144,7 @@ const isBlank = (value: unknown): boolean =>
 
 /**
  * Reads one card as sent by the admin page. The catalogue is not consulted: duplicates, the series of
- * the set and OTHER_RARITY_EXISTS are the caller's to check.
+ * the other rarity and OTHER_RARITY_EXISTS are the caller's to check.
  */
 export function readCard(raw: Readonly<Record<string, unknown>>): { card: CardInput | null; errors: CardFieldError[] } {
   const errors: CardFieldError[] = [];
@@ -254,6 +254,11 @@ export interface CardImportPlan {
   failedRowCount: number;
   /** The first MAX_CARD_CHANGES, including those of markExist, by line. */
   changes: CardChange[];
+  /**
+   * Sets named in the file that end up with cards of several series. A few real ones do, such as BPT;
+   * for the others it is a typing error that only the owner can see.
+   */
+  mixedSets: { setCode: string; series: Series[] }[];
   /** The first MAX_ROW_ERRORS. */
   rowErrors: CardRowError[];
   fileErrors: FileError[];
@@ -275,12 +280,12 @@ type CardRow = Partial<Pick<CardInput, 'series' | 'otherRarities'>> &
 
 /**
  * Rows are applied in file order, each checked against the catalogue plus the good rows above it, as if
- * they were entered one by one. A row with an error leaves no trace: it does not claim its card, does not
- * set the series of its set and does not count as another rarity.
+ * they were entered one by one. A row with an error leaves no trace: it does not claim its card, says
+ * nothing about the series of its set and does not count as another rarity.
  */
 export function planCardImport(
   text: string,
-  catalogue: { cards: readonly ExistingCard[]; setSeries: ReadonlyMap<string, Series> },
+  cards: readonly ExistingCard[],
 ): CardImportPlan {
   const table = openTable(text, CARD_COLUMNS, ['cardNumber', 'rarity']);
   const plan: CardImportPlan = {
@@ -291,12 +296,22 @@ export function planCardImport(
     unchangedRows: 0,
     failedRowCount: 0,
     changes: [],
+    mixedSets: [],
     rowErrors: [],
     fileErrors: table.fileErrors,
     ignoredColumns: table.ignoredColumns,
   };
 
-  const setSeries = new Map(catalogue.setSeries);
+  // How many cards of each series a set has.
+  const setSeries = new Map<string, Map<Series, number>>();
+  const count = (card: CardInput, by: 1 | -1): void => {
+    const code = setCodeOf(card.cardNumber);
+    const counts = setSeries.get(code) ?? new Map<Series, number>();
+    const n = (counts.get(card.series) ?? 0) + by;
+    if (n > 0) counts.set(card.series, n);
+    else counts.delete(card.series);
+    setSeries.set(code, counts);
+  };
   const byNumber = new Map<string, Slot[]>();
   const addSlot = (slot: Slot): void => {
     const key = looseCardNumber(slot.card.cardNumber);
@@ -304,7 +319,10 @@ export function planCardImport(
     if (slots) slots.push(slot);
     else byNumber.set(key, [slot]);
   };
-  for (const card of catalogue.cards) addSlot({ before: card, card, line: null, markedBy: null });
+  for (const card of cards) {
+    addSlot({ before: card, card, line: null, markedBy: null });
+    count(card, 1);
+  }
   const named: Slot[] = [];
   const marked: Slot[] = [];
 
@@ -346,6 +364,10 @@ export function planCardImport(
     plan.changes.push(...diff(before, card, markedBy!));
   }
   plan.changes = plan.changes.sort((a, b) => a.line - b.line).slice(0, MAX_CARD_CHANGES);
+  for (const setCode of new Set(named.map((s) => setCodeOf(s.card.cardNumber)))) {
+    const series = [...setSeries.get(setCode)!.keys()].sort();
+    if (series.length > 1) plan.mixedSets.push({ setCode, series });
+  }
   return plan;
 
   function apply(row: CardRow, line: number, bad: (column: string, code: string, value: string | null) => void): void {
@@ -363,12 +385,16 @@ export function planCardImport(
       ok = false;
       bad(...args);
     };
-    const setCode = setCodeOf(row.cardNumber);
-    const series = setSeries.get(setCode) ?? target?.card.series ?? row.series;
-    if (series === undefined) fail('series', 'MISSING_VALUE', null);
-    else if (row.series !== undefined && row.series !== series) fail('series', 'SERIES_CONFLICT', String(row.series));
-
     const siblings = slots.filter((s) => s.card.rarity !== row.rarity);
+    // Both rarities of a number come from the same product. A blank cell takes the series of the set
+    // only while that is a single one.
+    const twin = siblings[0]?.card.series;
+    const inSet = [...setSeries.get(setCodeOf(row.cardNumber))?.keys() ?? []];
+    const series = row.series ?? target?.card.series ?? twin ?? (inSet.length === 1 ? inSet[0] : undefined);
+    if (series === undefined) fail('series', 'MISSING_VALUE', null);
+    else if (row.series !== undefined && twin !== undefined && twin !== series) {
+      fail('series', 'SERIES_CONFLICT', String(row.series));
+    }
     if (siblings.length > 0 && row.otherRarities === 'none') {
       fail('otherRarities', 'OTHER_RARITY_EXISTS', row.otherRarities);
     }
@@ -387,7 +413,8 @@ export function planCardImport(
       plateGlyphOverride: row.plateGlyphOverride ?? old?.plateGlyphOverride ?? null,
       otherRarities: siblings.length > 0 ? 'exist' : row.otherRarities ?? old?.otherRarities ?? 'unknown',
     };
-    setSeries.set(setCode, series);
+    if (old) count(old, -1);
+    count(card, 1);
     if (target) {
       Object.assign(target, { card, line });
       named.push(target);
@@ -450,6 +477,7 @@ function diff(before: ExistingCard, after: CardInput, line: number): CardChange[
   if (sorted(before.aliases) !== sorted(after.aliases)) {
     add('aliases', before.aliases.join('|') || null, after.aliases.join('|') || null);
   }
+  if (before.series !== after.series) add('series', String(before.series), String(after.series));
   for (const field of ['plateGlyphOverride', 'otherRarities'] as const) {
     if (before[field] !== after[field]) add(field, before[field], after[field]);
   }

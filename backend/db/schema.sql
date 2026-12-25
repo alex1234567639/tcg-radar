@@ -13,17 +13,13 @@ CREATE TABLE sets (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   game        text NOT NULL REFERENCES games (id),
   code        text NOT NULL CHECK (code ~ '^[A-Z0-9]+$'),
-  era         smallint,
   name_ja     text,
   name_zh_tw  text,
   name_en     text,
   released_on date,
   UNIQUE (game, code),
-  UNIQUE (id, game),
-  -- v1 scope: Yu-Gi-Oh! eras 2 to 7.
-  CONSTRAINT sets_era_scope CHECK (game <> 'yugioh' OR (era IS NOT NULL AND era BETWEEN 2 AND 7))
+  UNIQUE (id, game)
 );
-CREATE INDEX sets_game_era_idx ON sets (game, era);
 
 CREATE TABLE card_prints (
   id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -33,6 +29,8 @@ CREATE TABLE card_prints (
   -- For searches typed without the hyphen.
   card_number_key text GENERATED ALWAYS AS (replace(card_number, '-', '')) STORED,
   rarity          text NOT NULL,
+  -- Per card, not per set: BPT and SDX were reused for a product of the next era.
+  era             smallint,
   -- Whether the number also exists in a rarity not recorded here; see parse-title.ts.
   other_rarities  text NOT NULL DEFAULT 'unknown' CHECK (other_rarities IN ('none', 'exist', 'unknown')),
   -- The character on the rarity plate. Null means the first character of the zh-TW name.
@@ -42,9 +40,12 @@ CREATE TABLE card_prints (
   UNIQUE (game, card_number, rarity),
   CONSTRAINT card_prints_yugioh_shape CHECK (
     game <> 'yugioh'
-    OR (rarity IN ('relief', 'holographic') AND card_number ~ '^[A-Z0-9]{2,6}-(JP)?[A-Z]?[0-9]{2,3}$')
+    -- v1 scope: eras 2 to 7.
+    OR (era IS NOT NULL AND era BETWEEN 2 AND 7
+        AND rarity IN ('relief', 'holographic') AND card_number ~ '^[A-Z0-9]{2,6}-(JP)?[A-Z]?[0-9]{2,3}$')
   )
 );
+CREATE INDEX card_prints_game_era_idx ON card_prints (game, era);
 CREATE INDEX card_prints_set_idx ON card_prints (set_id, game);
 CREATE INDEX card_prints_number_key_idx ON card_prints (card_number_key text_pattern_ops);
 
@@ -114,6 +115,7 @@ CREATE TABLE platforms (
 INSERT INTO platforms (id, name, homepage_url) VALUES
   ('mercari', 'メルカリ', 'https://jp.mercari.com/'),
   ('yahoo_auction', 'Yahoo!オークション', 'https://auctions.yahoo.co.jp/'),
+  ('yahoo_fleamarket', 'Yahoo!フリマ', 'https://paypayfleamarket.yahoo.co.jp/'),
   ('snkrdunk', 'SNKRDUNK', 'https://snkrdunk.com/');
 
 CREATE TABLE import_batches (

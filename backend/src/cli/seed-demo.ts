@@ -226,9 +226,9 @@ export async function seedDemo(pool: Pool, dataset: Dataset, now: Date): Promise
     const sets = new Map<number, string>();
     for (const era of ERAS) {
       const { rows } = await db.query<{ id: string }>(
-        `INSERT INTO sets (game, code, era, name_zh_tw, name_ja, name_en)
-         VALUES ('yugioh', $1, $2, $3, $4, $5) RETURNING id`,
-        [setCode(era), era, `示範系列 ${era}`, `デモシリーズ ${era}`, `Demo Series ${era}`],
+        `INSERT INTO sets (game, code, name_zh_tw, name_ja, name_en)
+         VALUES ('yugioh', $1, $2, $3, $4) RETURNING id`,
+        [setCode(era), `示範系列 ${era}`, `デモシリーズ ${era}`, `Demo Series ${era}`],
       );
       sets.set(era, rows[0]!.id);
     }
@@ -237,9 +237,9 @@ export async function seedDemo(pool: Pool, dataset: Dataset, now: Date): Promise
     for (const [i, print] of prints.entries()) {
       const paired = prints.some((p, j) => j !== i && p.cardNumber === print.cardNumber);
       const { rows } = await db.query<{ id: string }>(
-        `INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities, plate_glyph)
-         VALUES ($1, 'yugioh', $2, $3, $4, $5) RETURNING id`,
-        [sets.get(print.era), print.cardNumber, print.rarity, paired ? 'exist' : 'none', print.name.glyph ?? null],
+        `INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities, plate_glyph)
+         VALUES ($1, 'yugioh', $2, $3, $4, $5, $6) RETURNING id`,
+        [sets.get(print.era), print.cardNumber, print.rarity, print.era, paired ? 'exist' : 'none', print.name.glyph ?? null],
       );
       const id = rows[0]!.id;
       ids.push(id);

@@ -31,6 +31,8 @@ describe('addresses', () => {
     ['https://page.auctions.yahoo.co.jp/jp/auction/x1234567890', `${Y}x1234567890`],
     ['https://auctions.yahoo.co.jp/jp/auction/1234567890?a=b', `${Y}1234567890`],
     ['/jp/auction/K1234567890', `${Y}k1234567890`],
+    ['https://paypayfleamarket.yahoo.co.jp/item/z123456789?a=b', 'https://paypayfleamarket.yahoo.co.jp/item/z123456789'],
+    ['/item/Z123', 'https://paypayfleamarket.yahoo.co.jp/item/z123'],
     ['https://snkrdunk.com/apparels/1234/used/567890?x=1', 'https://snkrdunk.com/apparels/1234/used/567890'],
   ];
   for (const [href, url] of accepted) it(href, () => assert.equal(link(href).listings[0]?.url, url));
@@ -42,7 +44,8 @@ describe('addresses', () => {
     'https://evil.com/?u=https://jp.mercari.com/item/m123', 'javascript:/item/m123',
     `${M}m123/edit`, 'https://jp.mercari.com/user/profile/123', 'https://jp.mercari.com/search?keyword=x',
     'https://snkrdunk.com/apparels/1234', 'https://snkrdunk.com/apparels/1234/used', 'https://[bad',
-    'https://paypayfleamarket.yahoo.co.jp/item/z123456789',
+    'https://paypayfleamarket.yahoo.co.jp/item/123', 'https://paypayfleamarket.yahoo.co.jp/item/z123/edit',
+    'https://paypayfleamarket.yahoo.co.jp/search/x', 'https://paypayfleamarket.yahoo.co.jp.evil.com/item/z123',
   ];
   for (const href of refused) it(`refuses ${href}`, () => assert.deepEqual(link(href).listings, []));
 
@@ -149,11 +152,21 @@ describe('Yahoo! Auctions', () => {
     const r = read(row('x2', '時計竜 PSA10', '落札 5,000円') + row('x1', '占い猫 PSA10', '<span>現在</span><span>1,000円</span><span>即決</span><span>5,000円</span><button>今すぐ落札</button><div>残り 3日</div>'));
     assert.deepEqual([r.listings.map((l) => l.listingId), r.onSale, r.onSaleListings], [['x2'], 1, [{ platformId: 'yahoo_auction', listingId: 'x1' }]]);
   });
-  it('keeps the text of a flea-market item apart', () => {
-    assert.deepEqual(brief(`<ul>${row('x1', '占い猫 PSA10', '落札 1,000円')}
-      <li><a href="https://paypayfleamarket.yahoo.co.jp/item/z1">時計竜 PSA9</a><div>落札 9,999円</div></li>${row('x2', '番人 PSA8', '落札 2,000円')}</ul>`), [
-      ['x1', '占い猫 PSA10', 1000, null], ['x2', '番人 PSA8', 2000, null],
+  it('reads the flea-market items mixed into the results, under their own platform', () => {
+    const flea = `<li><a href="https://paypayfleamarket.yahoo.co.jp/item/z1"><img alt="時計竜 PSA9"></a><div>
+      <h3><a href="https://paypayfleamarket.yahoo.co.jp/item/z1">時計竜 PSA9</a></h3><div><span>落札</span><span>9,999円</span></div>
+      <div>Yahoo!フリマ</div><div>未使用</div><div><span>入札</span><span>1</span></div><div>12/20 18:34終了</div></div></li>`;
+    const r = read(`<ul>${row('x1', '占い猫 PSA10', '落札 1,000円')}${flea}${row('x2', '番人 PSA8', '落札 2,000円')}</ul>`);
+    assert.deepEqual(r.listings.map((l) => [l.platformId, l.listingId, l.title, l.priceJpy, l.soldOn, l.soldStated]), [
+      ['yahoo_auction', 'x1', '占い猫 PSA10', 1000, null, true],
+      ['yahoo_fleamarket', 'z1', '時計竜 PSA9', 9999, '2026-12-20', true],
+      ['yahoo_auction', 'x2', '番人 PSA8', 2000, null, true],
     ]);
+  });
+  it('leaves out a flea-market item that is still for sale', () => {
+    const r = read(`<ul><li><a href="https://paypayfleamarket.yahoo.co.jp/item/z1">時計竜 PSA9</a><div>即決 9,999円</div><div>今すぐ購入</div></li>
+      ${row('x1', '占い猫 PSA10', '落札 1,000円')}</ul>`);
+    assert.deepEqual([r.listings.map((l) => l.listingId), r.onSaleListings], [['x1'], [{ platformId: 'yahoo_fleamarket', listingId: 'z1' }]]);
   });
 });
 

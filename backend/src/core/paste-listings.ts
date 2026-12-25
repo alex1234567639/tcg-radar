@@ -25,8 +25,8 @@ declare const URL: new (input: string, base?: string) => {
   password: string;
 };
 
-export type PastePlatform = 'mercari' | 'yahoo_auction' | 'snkrdunk';
-export const PASTE_PLATFORMS: readonly PastePlatform[] = ['mercari', 'yahoo_auction', 'snkrdunk'];
+export type PastePlatform = 'mercari' | 'yahoo_auction' | 'yahoo_fleamarket' | 'snkrdunk';
+export const PASTE_PLATFORMS: readonly PastePlatform[] = ['mercari', 'yahoo_auction', 'yahoo_fleamarket', 'snkrdunk'];
 
 /**
  * The pasted fragment in reading order. `break`: edges of block elements, table cells and rows, and <br>.
@@ -78,6 +78,7 @@ const LISTING_ID: Readonly<Record<PastePlatform, RegExp>> = {
   // Personal items are m + digits; shop products have a longer mixed id.
   mercari: /^(?:m\d{1,15}|(?!m\d+$)[A-Za-z0-9]{10,40})$/,
   yahoo_auction: /^(?:[a-z]{1,2}\d{1,12}|\d{6,12})$/,
+  yahoo_fleamarket: /^z\d{1,12}$/,
   // Product and used-item number, because the address needs both.
   snkrdunk: /^\d{1,12}-\d{1,15}$/,
 };
@@ -93,6 +94,8 @@ export function listingUrl(platform: PastePlatform, id: string): string {
       return `https://jp.mercari.com/${/^m\d+$/.test(id) ? 'item' : 'shops/product'}/${id}`;
     case 'yahoo_auction':
       return `https://auctions.yahoo.co.jp/jp/auction/${id}`;
+    case 'yahoo_fleamarket':
+      return `https://paypayfleamarket.yahoo.co.jp/item/${id}`;
     case 'snkrdunk':
       return `https://snkrdunk.com/apparels/${id.replace('-', '/used/')}`;
   }
@@ -101,18 +104,19 @@ export function listingUrl(platform: PastePlatform, id: string): string {
 const HOSTS: Readonly<Record<PastePlatform, RegExp>> = {
   mercari: /^jp\.mercari\.com$/,
   yahoo_auction: /^(?:page\d*\.)?auctions\.yahoo\.co\.jp$/,
+  // Yahoo Auctions mixes these into its own results, where they have a price and an end time like the rest.
+  yahoo_fleamarket: /^paypayfleamarket\.yahoo\.co\.jp$/,
   snkrdunk: /^(?:www\.)?snkrdunk\.com$/,
 };
 const LOCALE = '(?:/[a-z]{2}(?:-[A-Za-z]{2,4})?)?';
 const PATHS: Readonly<Record<PastePlatform, RegExp>> = {
   mercari: new RegExp(`^${LOCALE}/(?:item/(m\\d+)|shops/product/([A-Za-z0-9]+))/?$`),
   yahoo_auction: /^\/jp\/auction\/([A-Za-z0-9]+)\/?$/,
+  yahoo_fleamarket: /^\/item\/(z\d+)\/?$/i,
   snkrdunk: /^\/apparels\/(\d+)\/used\/(\d+)\/?$/,
 };
 /** SNKRDUNK's page for a product, not for one sale. */
 const CATALOGUE_PAGE = /^\/(?:[a-z]{2}\/)?(?:apparels|products|trading-cards|sneakers)\/([^/]+)/;
-/** Yahoo's results mix in items of its flea market, a different platform with its own ids. */
-const FLEA_MARKET = /^paypayfleamarket\.yahoo\.co\.jp$/;
 const RELATIVE_HOST = 'relative.invalid';
 
 const SELLER_PAGE = /^\/(?:seller|user\/profile|shops\/profile)\//;
@@ -152,7 +156,6 @@ function readLink(href: string): LinkTarget {
     }
     if (!relative) return { kind: 'other', site: SELLER_PAGE.test(u.pathname) ? 'seller' : 'known' };
   }
-  if (FLEA_MARKET.test(u.hostname) && u.pathname.startsWith('/item/')) return { kind: 'foreign', product: null };
   return { kind: 'other', site: relative ? null : 'unknown' };
 }
 

@@ -10,7 +10,6 @@ import { MAX_ROW_ERRORS } from '../core/import-csv.ts';
 import {
   cardKey, looseCardNumber, planCardImport, readCard, setCodeOf, type CardImportPlan, type CardInput,
 } from '../core/import-cards.ts';
-import type { Series } from '../core/list-query.ts';
 import { normalizeText } from '../core/normalize.ts';
 import { buildSearchIndex, searchCards, searchKey, type NameLocale } from '../core/search.ts';
 import { envelope, type AppContext } from '../http/context.ts';
@@ -26,7 +25,7 @@ const LOCALES: readonly NameLocale[] = ['zh-TW', 'ja', 'en'];
 const RARITIES = ['relief', 'holographic'] as const;
 const SERIES = ['2', '3', '4', '5', '6', '7'] as const;
 const MISSING = ['zh-TW', 'ja', 'en', 'otherRarities'] as const;
-const CONFIRMATIONS = ['CHANGES_SET_SERIES', 'MOVES_SALES'];
+const CONFIRMATIONS = ['CHANGES_TWIN_SERIES', 'MOVES_SALES'];
 
 interface AdminCard extends CardInput {
   id: string;
@@ -50,7 +49,7 @@ const content = (c: CardInput) => [
 /** Cards with everything but their sale count. `numberPrefix` narrows to one set code. */
 async function loadCards(db: Db, filter: { id?: string; numberPrefix?: string } = {}): Promise<AdminCard[]> {
   const { rows } = await db.query(
-    `SELECT c.id, c.card_number, t.code, t.era, c.rarity, c.other_rarities, c.plate_glyph,
+    `SELECT c.id, c.card_number, t.code, c.era, c.rarity, c.other_rarities, c.plate_glyph,
             zh.name AS zh, ja.name AS ja, en.name AS en,
             coalesce(c.plate_glyph, left(zh.name, 1)) AS glyph, i.storage_key, i.source, i.source_url,
             ARRAY(SELECT a.alias FROM card_aliases a WHERE a.card_print_id = c.id ORDER BY a.id) AS aliases
@@ -107,7 +106,7 @@ async function readAdminCard(db: Db, id: string): Promise<AdminCard> {
 
 /**
  * Creates and replaces cards in batches, so that a file of thousands takes a few statements. Sets are
- * created on the way, and take the series given: callers have checked that this changes no card unasked.
+ * created on the way.
  * Returns the ids of the new cards, in order.
  */
 async function writeCards(
@@ -115,12 +114,10 @@ async function writeCards(
   create: readonly CardInput[],
   update: readonly { id: string; card: CardInput }[],
 ): Promise<string[]> {
-  const sets = new Map([...create, ...update.map((u) => u.card)].map((c) => [setCodeOf(c.cardNumber), c.series]));
+  const codes = new Set([...create, ...update.map((u) => u.card)].map((c) => setCodeOf(c.cardNumber)));
   await db.query(
-    `INSERT INTO sets (game, code, era)
-     SELECT 'yugioh', code, era FROM unnest($1::text[], $2::smallint[]) AS s(code, era)
-     ON CONFLICT (game, code) DO UPDATE SET era = excluded.era WHERE sets.era IS DISTINCT FROM excluded.era`,
-    [[...sets.keys()], [...sets.values()]],
+    `INSERT INTO sets (game, code) SELECT 'yugioh', unnest($1::text[]) ON CONFLICT (game, code) DO NOTHING`,
+    [[...codes]],
   );
 
   const row = (card: CardInput, id: string | null) => ({
@@ -128,16 +125,17 @@ async function writeCards(
     code: setCodeOf(card.cardNumber),
     number: card.cardNumber,
     rarity: card.rarity,
+    era: card.series,
     other: card.otherRarities,
     glyph: card.plateGlyphOverride,
   });
-  const COLUMNS = 'r(id bigint, code text, number text, rarity text, other text, glyph text)';
+  const COLUMNS = 'r(id bigint, code text, number text, rarity text, era smallint, other text, glyph text)';
 
   let ids: string[] = [];
   if (create.length > 0) {
     const inserted = await db.query<{ id: string; card_number: string; rarity: string }>(
-      `INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities, plate_glyph)
-       SELECT t.id, t.game, r.number, r.rarity, r.other, r.glyph
+      `INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities, plate_glyph)
+       SELECT t.id, t.game, r.number, r.rarity, r.era, r.other, r.glyph
          FROM jsonb_to_recordset($1::jsonb) AS ${COLUMNS}
          JOIN sets t ON t.game = 'yugioh' AND t.code = r.code
        RETURNING id, card_number, rarity`,
@@ -149,7 +147,7 @@ async function writeCards(
   if (update.length > 0) {
     await db.query(
       `UPDATE card_prints c SET set_id = t.id, card_number = r.number, rarity = r.rarity,
-              other_rarities = r.other, plate_glyph = r.glyph
+              era = r.era, other_rarities = r.other, plate_glyph = r.glyph
          FROM jsonb_to_recordset($1::jsonb) AS ${COLUMNS}
          JOIN sets t ON t.game = 'yugioh' AND t.code = r.code
         WHERE c.id = r.id`,
@@ -259,16 +257,11 @@ async function saveCard(db: PoolClient, id: string | null, { card, confirm, vers
 
   // Judged on the data as it is now, under the lock: what was confirmed earlier may have changed.
   const needed: { code: string; [detail: string]: unknown }[] = [];
-  const { rows } = await db.query<{ era: Series; n: number }>(
-    `SELECT t.era, (SELECT count(*) FROM card_prints c WHERE c.set_id = t.id AND c.id IS DISTINCT FROM $2)::int AS n
-       FROM sets t WHERE t.game = 'yugioh' AND t.code = $1`,
-    [code, current?.id ?? null],
-  );
-  const set = rows[0];
-  const changesSet = set !== undefined && set.n > 0 && set.era !== card.series;
-  if (changesSet) {
+  // Both rarities of a number come from the same product.
+  const twins = siblings.filter((c) => c.series !== card.series);
+  for (const c of twins) {
     needed.push({
-      code: 'CHANGES_SET_SERIES', setCode: code, fromSeries: set.era, toSeries: card.series, cardCount: set.n,
+      code: 'CHANGES_TWIN_SERIES', cardNumber: c.cardNumber, rarity: c.rarity, fromSeries: c.series, toSeries: card.series,
     });
   }
   const renamed = current !== null && (current.cardNumber !== card.cardNumber || current.rarity !== card.rarity);
@@ -282,13 +275,14 @@ async function saveCard(db: PoolClient, id: string | null, { card, confirm, vers
 
   const created = await writeCards(db, current ? [] : [card], current ? [{ id: current.id, card }] : []);
   await markOtherRarities(db, siblings.filter((c) => c.otherRarities !== 'exist').map((c) => c.id));
+  await db.query('UPDATE card_prints SET era = $2 WHERE id = ANY($1)', [twins.map((c) => c.id), card.series]);
   const savedId = current?.id ?? created[0]!;
 
   let target = renamed
     ? `${label(savedId, current)} -> ${card.cardNumber} ${card.rarity}, sales moved: ${current.saleCount}`
     : label(savedId, card);
-  if (changesSet) target += `, set ${code} series ${set.era}->${card.series} (other cards: ${set.n})`;
-  else if (current && current.series !== card.series) target += `, series ${current.series}->${card.series}`;
+  if (current && current.series !== card.series) target += `, series ${current.series}->${card.series}`;
+  for (const c of twins) target += `, ${label(c.id, c)} series ${c.series}->${card.series}`;
   return { id: savedId, target };
 }
 
@@ -395,9 +389,7 @@ async function runImport(
 ) {
   await lockSaleWrites(db);
   const cards = await loadCards(db);
-  // Only sets that have cards: the old series of an emptied set must not hold back new ones.
-  const setSeries = new Map(cards.map((c) => [c.setCode, c.series]));
-  const plan = planCardImport(upload.text, { cards, setSeries });
+  const plan = planCardImport(upload.text, cards);
   if (plan.fileErrors.length > 0) throw invalid(plan.fileErrors.slice(0, MAX_ROW_ERRORS));
 
   const planHash = hashPlan(plan, cards);
@@ -415,6 +407,7 @@ async function runImport(
     unchangedRows: plan.unchangedRows,
     errorRows: plan.failedRowCount,
     changes: plan.changes,
+    mixedSets: plan.mixedSets,
     rowErrors: plan.rowErrors,
     ignoredColumns: plan.ignoredColumns.slice(0, MAX_ROW_ERRORS),
   };

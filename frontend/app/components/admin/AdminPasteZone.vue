@@ -17,7 +17,7 @@ const REFUSED = {
 const PROBLEM: Record<NonNullable<PasteResult['problem']>, string> = {
   EMPTY: REFUSED.empty,
   NO_LINKS: `貼上的內容裡沒有連結，認不出是哪些商品。${NOT_A_PAGE}`,
-  UNKNOWN_SITE: '這不是 Mercari、Yahoo 拍賣或 SNKRDUNK 的商品清單，沒有加進來。',
+  UNKNOWN_SITE: '這不是 Mercari、Yahoo 拍賣、Yahoo!フリマ或 SNKRDUNK 的商品清單，沒有加進來。',
 }
 
 function read(data: DataTransfer) {
@@ -66,7 +66,7 @@ defineExpose({ focus: () => box.value?.focus() })
     <component :is="compact ? 'details' : 'div'" id="ad-zone-how" :class="compact ? 'ad-det' : undefined">
       <summary v-if="compact">怎麼複製<AppIcon name="down" small /></summary>
       <ol class="ad-steps">
-        <li>在電腦瀏覽器打開 Mercari、Yahoo 拍賣或 SNKRDUNK 的搜尋結果，篩選成已售出。</li>
+        <li>在電腦瀏覽器打開 Mercari、Yahoo 拍賣或 SNKRDUNK 的搜尋結果，篩選成已售出。Yahoo 拍賣的落札相場裡混著 Yahoo!フリマ 的商品，會一起讀到、分開記錄。</li>
         <li>在那一頁按 <kbd>⌘A</kbd> 全選、<kbd>⌘C</kbd> 複製。</li>
         <li>回到這裡按 <kbd>⌘V</kbd>，點在哪裡都可以。有好幾頁就一頁一頁貼，重複的會自動合併。</li>
       </ol>

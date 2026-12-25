@@ -50,13 +50,12 @@ interface SummaryRecord {
 async function load(ctx: AppContext, today: string): Promise<Catalogue> {
   const [cardRows, summaryRows] = await Promise.all([
     ctx.pool.query<CardRecord>(
-      `SELECT c.id, c.card_number AS "cardNumber", t.era AS series, c.rarity,
+      `SELECT c.id, c.card_number AS "cardNumber", c.era AS series, c.rarity,
               zh.name AS zh, ja.name AS ja, en.name AS en,
               coalesce(c.plate_glyph, left(zh.name, 1)) AS "plateGlyph",
               i.storage_key AS "storageKey", i.source, i.source_url AS "sourceUrl",
               ARRAY(SELECT a.alias FROM card_aliases a WHERE a.card_print_id = c.id ORDER BY a.id) AS aliases
          FROM card_prints c
-         JOIN sets t ON t.id = c.set_id
          LEFT JOIN card_names zh ON zh.card_print_id = c.id AND zh.locale = 'zh-TW'
          LEFT JOIN card_names ja ON ja.card_print_id = c.id AND ja.locale = 'ja'
          LEFT JOIN card_names en ON en.card_print_id = c.id AND en.locale = 'en'

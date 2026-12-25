@@ -25,12 +25,12 @@ describe('pasted sales', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is not
   before(async () => {
     db = await createTestDatabase();
     await db.pool.query(`
-      INSERT INTO sets (game, code, era) VALUES ('yugioh', 'TDGS', 6);
-      INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities)
-        SELECT id, game, 'TDGS-JP040', 'holographic', 'none' FROM sets;
+      INSERT INTO sets (game, code) VALUES ('yugioh', 'TDGS');
+      INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities)
+        SELECT id, game, 'TDGS-JP040', 'holographic', 6, 'none' FROM sets;
       INSERT INTO card_names SELECT id, 'ja', '架空の星屑竜' FROM card_prints;
-      INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities)
-        SELECT id, game, 'TDGS-JP041', 'holographic', 'none' FROM sets;
+      INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities)
+        SELECT id, game, 'TDGS-JP041', 'holographic', 6, 'none' FROM sets;
       INSERT INTO card_names SELECT id, 'ja', '架空の毛糸大蛇' FROM card_prints WHERE card_number = 'TDGS-JP041';
     `);
     cardId = (await db.pool.query("SELECT id FROM card_prints WHERE card_number = 'TDGS-JP040'")).rows[0].id;

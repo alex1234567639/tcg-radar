@@ -65,9 +65,29 @@ export function dropStaleSeries(form: CardForm): void {
   if (code && form.seriesFrom && code !== form.seriesFrom) Object.assign(form, { series: null, seriesFrom: null })
 }
 
-/** Fills in the series of a listed set, unless one was picked by hand. */
-export function fillSeries(form: CardForm, setCode: string, series: number | null): void {
-  if (series && (!form.series || form.seriesFrom)) Object.assign(form, { series, seriesFrom: setCode })
+/** What the catalogue says about the series of a number. `own` is the card being edited. */
+export interface KnownSeries {
+  /** Of the same number in the other rarity: always the same. */
+  twin: number | null
+  /** Of the other cards of the set. Usually one, but a few codes were used again in a later series. */
+  inSet: number[]
+}
+export function knownSeries(number: string, others: readonly AdminCard[]): KnownSeries {
+  const code = number.split('-')[0]
+  return {
+    twin: others.find((c) => sameNumber(c.cardNumber, number))?.series ?? null,
+    inSet: [...new Set(others.filter((c) => c.setCode === code).map((c) => c.series))].sort(),
+  }
+}
+
+/** Fills in the series of a number, unless one was picked by hand. Left open when the set has several. */
+export function fillSeries(form: CardForm, number: string, known: KnownSeries, own?: AdminCard): void {
+  if (form.series && !form.seriesFrom) return
+  const code = number.split('-')[0]!
+  const kept = own && (sameNumber(own.cardNumber, number) || (code === own.setCode && !known.inSet.length)) ? own.series : null
+  const series = kept ?? known.twin ?? (known.inSet.length === 1 ? known.inSet[0]! : null)
+  if (series) Object.assign(form, { series, seriesFrom: code })
+  else if (known.inSet.length) Object.assign(form, { series: null, seriesFrom: null })
 }
 
 /**

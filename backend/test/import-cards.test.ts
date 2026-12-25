@@ -5,7 +5,6 @@ import {
   cardKey, MAX_CARD_CHANGES, planCardImport, readCard, setCodeOf, type CardInput, type ExistingCard,
 } from '../src/core/import-cards.ts';
 import { MAX_ROW_ERRORS } from '../src/core/import-csv.ts';
-import type { Series } from '../src/core/list-query.ts';
 import { normalizeText } from '../src/core/normalize.ts';
 import { createTestDatabase, TEST_DATABASE_URL } from './helpers/db.ts';
 
@@ -113,9 +112,7 @@ const existing = (id: string, over: Partial<ExistingCard> = {}): ExistingCard =>
 });
 const HEAD = 'card_number,rarity,series,name_zh,name_ja,name_en,aliases,plate_glyph,other_rarities';
 const plan = (cards: readonly ExistingCard[], ...lines: string[]) => {
-  const p = planCardImport([HEAD, ...lines].join('\n'), {
-    cards, setSeries: new Map<string, Series>(cards.map((c) => [setCodeOf(c.cardNumber), c.series])),
-  });
+  const p = planCardImport([HEAD, ...lines].join('\n'), cards);
   assert.equal(p.create.length + p.update.length + p.unchangedRows + p.failedRowCount, p.totalRows);
   return p;
 };
@@ -133,9 +130,9 @@ describe('planCardImport', () => {
   });
 
   it('reads every header and spelling', () => {
-    const p = planCardImport('卡號,稀有度,期別,繁中卡名,日文名,英文名,俗稱,代表字,其他稀有度,備註\nA1-01,雷射,６,x,,,,,不確定,m', { cards: [], setSeries: new Map() });
+    const p = planCardImport('卡號,稀有度,期別,繁中卡名,日文名,英文名,俗稱,代表字,其他稀有度,備註\nA1-01,雷射,６,x,,,,,不確定,m', []);
     assert.deepEqual([p.fileErrors, p.rowErrors, p.ignoredColumns, p.create.length], [[], [], ['備註'], 1]);
-    const q = planCardImport('カード番号,レアリティ,期,NAME_EN\nA1-01,レリーフ,第７期,x', { cards: [], setSeries: new Map() });
+    const q = planCardImport('カード番号,レアリティ,期,NAME_EN\nA1-01,レリーフ,第７期,x', []);
     assert.equal(q.create[0]?.series, 7);
     assert.deepEqual(codes(plan([], 'A1-01,relief,8,x,,,,,', 'A1-01,relief,第6,x,,,,,', 'A1-01,relief,6.0,x,,,,,', 'A1-01,relief,6,x,,,,,maybe')), [
       '2:series:INVALID_SERIES', '3:series:INVALID_SERIES', '4:series:INVALID_SERIES', '5:otherRarities:INVALID_OTHER_RARITIES',
@@ -143,7 +140,7 @@ describe('planCardImport', () => {
   });
 
   it('reports file and record problems', () => {
-    const none = { cards: [], setSeries: new Map() };
+    const none: ExistingCard[] = [];
     assert.equal(planCardImport('', none).fileErrors[0]?.code, 'EMPTY_FILE');
     const p = planCardImport('series\n6\n7', none);
     assert.deepEqual(p.fileErrors.map((e) => `${e.code}:${e.column}`), ['MISSING_COLUMN:card_number', 'MISSING_COLUMN:rarity']);
@@ -170,18 +167,41 @@ describe('planCardImport', () => {
     assert.equal(plan([existing('1', { aliases: ['a|b'] })], 'DEMO6-JP040,relief,,,,,a|b,,').update.length, 1);
   });
 
-  it('settles the series of a set from the catalogue, then from the first good row', () => {
+  it('takes a blank series from the card, its other rarity, or a set of one series', () => {
     const card = existing('1');
-    assert.deepEqual(codes(plan([card], 'DEMO6-JP041,relief,5,x,,,,,', 'DEMO6-JP040,relief,5,y,,,,,')), ['2:series:SERIES_CONFLICT', '3:series:SERIES_CONFLICT']);
     assert.equal(plan([card], 'DEMO6-JP041,relief,,x,,,,,').create[0]?.series, 6);
     const p = plan([],
       'NEW-01,relief,,x,,,,,', // nothing to go by yet
-      'NEW-01,relief,5,,,,,,', // no name: this row must not settle the series
+      'NEW-01,relief,5,,,,,,', // no name: this row says nothing about the set
       'NEW-01,relief,6,x,,,,,',
       'NEW-02,relief,,x,,,,,',
-      'NEW-03,relief,5,x,,,,,');
-    assert.deepEqual(codes(p), ['2:series:MISSING_VALUE', '3:names.zh-TW:MISSING_NAME', '6:series:SERIES_CONFLICT']);
-    assert.deepEqual(p.create.map((c) => [c.cardNumber, c.series]), [['NEW-01', 6], ['NEW-02', 6]]);
+      'NEW-03,relief,5,x,,,,,',
+      'NEW-04,relief,,x,,,,,', // two series by now
+      'NEW-03,holographic,,x,,,,,',
+      'NEW-02,relief,,y,,,,,');
+    assert.deepEqual(codes(p), [
+      '2:series:MISSING_VALUE', '3:names.zh-TW:MISSING_NAME', '7:series:MISSING_VALUE', '9:cardNumber:DUPLICATE_CARD',
+    ]);
+    assert.deepEqual(p.create.map((c) => [c.cardNumber, c.series]), [['NEW-01', 6], ['NEW-02', 6], ['NEW-03', 5], ['NEW-03', 5]]);
+    const both = [existing('1'), existing('2', { cardNumber: 'DEMO6-JP041', series: 5 })];
+    assert.deepEqual(codes(plan(both, 'DEMO6-JP041,relief,,y,,,,,', 'DEMO6-JP042,relief,,y,,,,,')), ['3:series:MISSING_VALUE']);
+  });
+
+  it('allows several series in one set and says so', () => {
+    const p = plan([existing('1')], 'DEMO6-JP041,relief,5,x,,,,,', 'NEW-01,relief,3,x,,,,,');
+    assert.deepEqual([codes(p), p.mixedSets], [[], [{ setCode: 'DEMO6', series: [5, 6] }]]);
+    // Not about sets the file does not touch, nor one that this file puts right.
+    const both = [existing('1'), existing('2', { cardNumber: 'DEMO6-JP041', series: 5 })];
+    assert.deepEqual(plan(both, 'NEW-01,relief,3,x,,,,,').mixedSets, []);
+    const fixed = plan(both, 'DEMO6-JP041,relief,6,,,,,,');
+    assert.deepEqual([changes(fixed), fixed.mixedSets], [['2:2:series:5>6'], []]);
+    assert.equal(fixed.update[0]?.card.series, 6);
+  });
+
+  it('keeps both rarities of a number in one series', () => {
+    const pair = [existing('1', { otherRarities: 'exist' }), existing('2', { rarity: 'holographic', otherRarities: 'exist' })];
+    assert.deepEqual(codes(plan(pair, 'DEMO6-JP040,relief,5,,,,,,')), ['2:series:SERIES_CONFLICT']);
+    assert.deepEqual(codes(plan([existing('1')], 'DEMO6-040,holographic,5,x,,,,,')), ['2:series:SERIES_CONFLICT']);
   });
 
   it('refuses the second row of a card, but not after a failed one', () => {
@@ -321,13 +341,13 @@ describe('accepted cards fit the database', { skip: TEST_DATABASE_URL ? false : 
         buildCatalogue(unique.map((c, i) => ({ ...c, id: String(i), game: 'yugioh' })));
         await db.pool.query('TRUNCATE sets CASCADE');
         await db.pool.query(
-          `INSERT INTO sets (game, code, era) SELECT DISTINCT 'yugioh', c, 6 FROM unnest($1::text[]) AS c`,
+          `INSERT INTO sets (game, code) SELECT DISTINCT 'yugioh', c FROM unnest($1::text[]) AS c`,
           [unique.map((c) => setCodeOf(c.cardNumber))],
         );
         const column = <T>(read: (c: CardInput) => T) => unique.map(read);
         const { rows: ids } = await db.pool.query<{ id: string; key: string }>(
-          `INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities, plate_glyph)
-           SELECT s.id, 'yugioh', n, r, o, g
+          `INSERT INTO card_prints (set_id, game, card_number, rarity, era, other_rarities, plate_glyph)
+           SELECT s.id, 'yugioh', n, r, 6, o, g
              FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS u(code, n, r, o, g) JOIN sets s USING (code)
            RETURNING id, card_number || rarity AS key`,
           [column((c) => setCodeOf(c.cardNumber)), column((c) => c.cardNumber), column((c) => c.rarity),

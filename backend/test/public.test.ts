@@ -47,13 +47,13 @@ describe('public endpoints', { skip: !TEST_DATABASE_URL }, () => {
 
   async function addCard(label: string, era: number, number: string, rarity: string, zh: string | null): Promise<void> {
     await db.pool.query(
-      `INSERT INTO sets (game, code, era) VALUES ('yugioh', $1, $2) ON CONFLICT DO NOTHING`,
-      [number.split('-')[0], era],
+      `INSERT INTO sets (game, code) VALUES ('yugioh', $1) ON CONFLICT DO NOTHING`,
+      [number.split('-')[0]],
     );
     const { rows } = await db.pool.query<{ id: string }>(
-      `INSERT INTO card_prints (set_id, game, card_number, rarity)
-       SELECT id, 'yugioh', $2, $3 FROM sets WHERE code = $1 RETURNING id`,
-      [number.split('-')[0], number, rarity],
+      `INSERT INTO card_prints (set_id, game, card_number, rarity, era)
+       SELECT id, 'yugioh', $2, $3, $4 FROM sets WHERE code = $1 RETURNING id`,
+      [number.split('-')[0], number, rarity, era],
     );
     card[label] = rows[0]!.id;
     if (zh !== null) {

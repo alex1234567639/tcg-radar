@@ -361,7 +361,7 @@
 { "rows": [{ "platformId": "mercari", "listingId": "m123", "title": "…", "priceJpy": 198000, "soldOn": "2026-12-23", "soldOnApprox": false }] }
 ```
 - 1 至 500 列；同平台同商品編號在一次請求內不可重複。`soldOn` 可為 `null`（還不知道日期），這時 `soldOnApprox` 為 `false`。`priceJpy` 可為 `null`（讀不到價格）。格式不合 422，`details` 每項為 `{ "row", "field", "code", "value" }`，`row` 從 0 起算。
-- 不收網址：網址由平台與商品編號組成。只支援貼上功能認得的平台（`mercari`、`yahoo_auction`、`snkrdunk`），其他回 422 `UNKNOWN_PLATFORM`。
+- 不收網址：網址由平台與商品編號組成。只支援貼上功能認得的平台（`mercari`、`yahoo_auction`、`yahoo_fleamarket`、`snkrdunk`），其他回 422 `UNKNOWN_PLATFORM`。
 
 ```json
 {
@@ -395,7 +395,7 @@
 ## 卡片目錄端點
 
 規則同「登入」與「寫入的共通規則」的驗證、CSRF、稽核；卡片不分示範或真實，所以沒有 `isDemo`。
-一張卡 = 卡號 × 稀有度。期別屬於卡號連字號前的系列代號（`set`）：同代號的卡一定同期別，系列在新增第一張卡時自動建立。
+一張卡 = 卡號 × 稀有度。期別屬於卡片，不屬於卡號連字號前的系列代號（`setCode`）：BPT、SDX 等代號在下一期又用過。同卡號的兩種稀有度一定同期別。
 
 ```json
 {
@@ -410,7 +410,7 @@
 }
 ```
 以上稱為 `AdminCard`。
-- `version` 是這張卡可編輯內容（含系列期別）的摘要，內容一變就不同；不含成交筆數。
+- `version` 是這張卡可編輯內容（含期別）的摘要，內容一變就不同；不含成交筆數。
 - `plateGlyph` 是實際顯示的代表字；`plateGlyphOverride` 是站主指定的字，`null` 表示用繁中卡名第一個字。
 - `otherRarities`：這個卡號有沒有印過別的稀有度（含本站不收錄的），`none`、`exist`、`unknown`。只有 `none` 時，沒寫稀有度的標題才會自動收錄（`SPEC.md`「標題解析」）。
 - 同卡號的另一種稀有度已在目錄時一定是 `exist`：新增第二種時兩張都改成 `exist`，送 `unknown` 也記成 `exist`；送 `none` 和目錄矛盾，回 422 `OTHER_RARITY_EXISTS`。
@@ -440,7 +440,7 @@
 - 422 的 `details` 每項為 `{ "field", "code", "value" }`。`field` 是 `cardNumber`、`series`、`rarity`、`names.zh-TW`、`names.ja`、`names.en`、`aliases`、`plateGlyphOverride`、`otherRarities`、`version`、`confirm`；`code` 是 `MISSING_VALUE`、`MISSING_NAME`、`INVALID_CARD_NUMBER`、`INVALID_SERIES`、`INVALID_RARITY`、`INVALID_GLYPH`、`INVALID_OTHER_RARITIES`、`OTHER_RARITY_EXISTS`、`INVALID_TEXT`（含控制字元或太長：卡名與俗稱 200 字，俗稱最多 20 個）、`INVALID_VALUE`。
 - 卡號與稀有度已存在：409 `DUPLICATE_CARD`，`details` 為 `[{ "cardId": "12" }]`。
 - 會影響其他資料的修改要再確認一次：409 `CONFIRMATION_REQUIRED`，什麼都不寫入。把 `details` 原樣放進 `confirm` 重送才會執行；內容和當下的情況不同（例如張數變了）就再回一次 409。
-  - `CHANGES_SET_SERIES`：`{ "code", "setCode", "fromSeries", "toSeries", "cardCount" }`，同系列其他 `cardCount` 張卡的期別會一起改。系列底下沒有其他卡時直接改，不必確認。
+  - `CHANGES_TWIN_SERIES`：`{ "code", "cardNumber", "rarity", "fromSeries", "toSeries" }`，同卡號的另一種稀有度會一起改期別。
   - `MOVES_SALES`：`{ "code", "saleCount" }`，改了卡號或稀有度，而這張卡已有成交。
 
 ### `DELETE /admin/cards/{id}`
@@ -459,7 +459,8 @@
 ```
 - 一定要先檢查再匯入。`planHash` 是這份檔案對當時目錄會造成的全部變更的摘要（含被改掉的原內容）。匯入時算出來不同，代表目錄或檔案在檢查後變了：409 `PLAN_CHANGED`，什麼都不寫入，重新檢查即可。
 - 卡號與稀有度已在目錄就更新，否則新增。**空白欄位表示不改**，匯入不會清除資料；要清除請用單張編輯。`aliases` 有填就整組取代。
-- 期別在系列已存在時可以不填。和既有系列（或檔案內同系列其他列）不同時是列錯誤 `SERIES_CONFLICT`，不會改系列。
+- 期別可以不填：依序用這張卡原本的、同卡號另一種稀有度的、同系列代號其他卡的（只在它們都同期時）；都沒有就是列錯誤 `MISSING_VALUE`。和同卡號另一種稀有度不同時是列錯誤 `SERIES_CONFLICT`。
+- `mixedSets`：`[{ "setCode": "BPT", "series": [3, 4] }]`，檔案提到的系列中，匯入後會有不同期別的。允許，但通常是填錯，畫面會提醒。
 - 列錯誤代碼是上面的欄位代碼，加上成交匯入的 `COLUMN_COUNT_MISMATCH`、`INVALID_ENCODING`、`STRAY_QUOTE`、`UNTERMINATED_QUOTE`；`column` 用上面的 `field` 名稱。
 - 新卡至少要有一個卡名。檔案內同卡號同稀有度重複是 `DUPLICATE_CARD`，第二列起算錯誤。
 - `totalRows` 等於後四項相加。`changes` 只列更新既有卡片的欄位，最多 1000 筆；`rowErrors`、`ignoredColumns` 的上限與檔案層級錯誤同成交匯入。

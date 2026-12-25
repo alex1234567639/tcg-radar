@@ -75,10 +75,9 @@ export interface CardSummary {
 export async function cardSummaries(db: PoolClient | Pool, ids: readonly string[]): Promise<Map<string, CardSummary>> {
   if (ids.length === 0) return new Map();
   const { rows } = await db.query(
-    `SELECT c.id, c.card_number, s.era, c.rarity, zh.name AS zh, ja.name AS ja, en.name AS en,
+    `SELECT c.id, c.card_number, c.era, c.rarity, zh.name AS zh, ja.name AS ja, en.name AS en,
             coalesce(c.plate_glyph, left(zh.name, 1)) AS glyph, i.storage_key, i.source, i.source_url
      FROM card_prints c
-     JOIN sets s ON s.id = c.set_id
      LEFT JOIN card_names zh ON zh.card_print_id = c.id AND zh.locale = 'zh-TW'
      LEFT JOIN card_names ja ON ja.card_print_id = c.id AND ja.locale = 'ja'
      LEFT JOIN card_names en ON en.card_print_id = c.id AND en.locale = 'en'

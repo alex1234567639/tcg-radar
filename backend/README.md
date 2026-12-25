@@ -82,8 +82,9 @@ UTF-8，第一列是欄名，不分大小寫與欄位順序。必填欄只有 `c
 | `other_rarities` | 其他稀有度 | `none`、沒有、無、なし；`exist`、有、あり；`unknown`、不確定、不明、未知 |
 
 - **空白表示不改**。新卡沒填 `other_rarities` 時是 `unknown`。
-- 由上往下逐列處理，每列對照「目錄加上前面通過的列」，等於依序手動輸入。錯誤列完全不算數：不佔用卡號、不決定系列期別，也不算另一種稀有度。
-- 新系列的期別由第一個通過的列決定，那一列必須填 `series`，後面的列可以不填。
+- 由上往下逐列處理，每列對照「目錄加上前面通過的列」，等於依序手動輸入。錯誤列完全不算數：不佔用卡號、不影響後面列的期別，也不算另一種稀有度。
+- 期別屬於卡片。`series` 空白時依序用這張卡原本的、同卡號另一種稀有度的、同系列其他卡的（只在都同期時）；都沒有就是錯誤。同卡號的兩種稀有度必須同期。
+- 同系列不同期別允許（BPT、SDX 真的如此），列在 `mixedSets` 提醒站主。
 - 有寫 `JP` 與沒寫的同號同稀有度視為同一張卡（`cardKey()`），因為沒寫 `JP` 的成交卡號會同時對到兩者。更新時卡號維持目錄既有的寫法。
 - 同卡號的另一種稀有度已在目錄或前面的列時，這一列與那張卡都是 `exist`；寫 `unknown` 也一樣；明寫 `none` 是錯誤 `OTHER_RARITY_EXISTS`。
 - 俗稱只有順序不同不算更改；空白與重複（不分全半形、大小寫）的俗稱自動略過。
@@ -93,7 +94,7 @@ UTF-8，第一列是欄名，不分大小寫與欄位順序。必填欄只有 `c
 
 `readPaste()` 讀瀏覽器複製的已售出搜尋結果，規則依公開知識撰寫，**尚未用真實頁面驗證**。只讀傳入的 token，不連線。
 
-- 只認商品連結：Mercari `/item/m…`、`/shops/product/…`；Yahoo 拍賣 `/jp/auction/…`；SNKRDUNK `/apparels/<商品>/used/<編號>`。SNKRDUNK 的商品編號存成 `<商品>-<編號>`，因為網址需要兩者。商品目錄頁與 Yahoo!フリマ 的商品不收，也不讓它們的文字混進鄰近商品。
+- 只認商品連結：Mercari `/item/m…`、`/shops/product/…`；Yahoo 拍賣 `/jp/auction/…`；Yahoo!フリマ `/item/z…`；SNKRDUNK `/apparels/<商品>/used/<編號>`。SNKRDUNK 的商品編號存成 `<商品>-<編號>`，因為網址需要兩者。商品目錄頁不收，也不讓它的文字混進鄰近商品。Yahoo 拍賣的落札相場混有 Yahoo!フリマ 的商品，讀法相同，記成 `yahoo_fleamarket`。
 - **原則**：錯的資料比空白糟糕。只採用認得出、沒有其他解釋的值，其餘留 `null` 由站主填寫。放寬任何規則前，先想運費、定價、換算金額套進去會不會被當成成交價。
 - **歸屬只看框**：由 `break` 的 `edge`（`open`、`close`、`point`）還原區塊樹，不比較文字離連結多遠。商品的框是「含該商品連結、不含其他商品連結」的最大區塊，而且必須和其他商品的框同層（清單、格狀的重複結構）。價格、日期、售出標示只從框內讀，頁首的「残高 ¥0」、頁尾、商品之間的廣告都不影響。
   - 商品沒有各自外框的扁平清單、只選到框的一部分、或沒有 `edge` 時，只採用連結本身裡面的值。
@@ -203,7 +204,26 @@ INSERT INTO platforms (id, name, homepage_url) VALUES
 ON CONFLICT (id) DO NOTHING;
 ```
 
-`platforms` 內建 `mercari`、`yahoo_auction`、`snkrdunk` 三筆（貼上功能認得的網站）。`sales` 與 `review_queue` 的 `sold_on_approx` 表示成交日是約略值，公開頁在日期前寫「約」。
+**期別改為跟著卡片、加入 Yahoo!フリマ 之前建立的資料庫**（開發用）：以資料表擁有者執行一次。角色不需要新的授權。
+
+```sql
+BEGIN;
+ALTER TABLE card_prints ADD COLUMN era smallint;
+UPDATE card_prints c SET era = s.era FROM sets s WHERE s.id = c.set_id;
+ALTER TABLE card_prints DROP CONSTRAINT card_prints_yugioh_shape,
+  ADD CONSTRAINT card_prints_yugioh_shape CHECK (
+    game <> 'yugioh'
+    OR (era IS NOT NULL AND era BETWEEN 2 AND 7
+        AND rarity IN ('relief', 'holographic') AND card_number ~ '^[A-Z0-9]{2,6}-(JP)?[A-Z]?[0-9]{2,3}$'));
+CREATE INDEX card_prints_game_era_idx ON card_prints (game, era);
+ALTER TABLE sets DROP COLUMN era;  -- 連同 sets_era_scope 與 sets_game_era_idx
+INSERT INTO platforms (id, name, homepage_url) VALUES
+  ('yahoo_fleamarket', 'Yahoo!フリマ', 'https://paypayfleamarket.yahoo.co.jp/')
+ON CONFLICT (id) DO NOTHING;
+COMMIT;
+```
+
+`platforms` 內建 `mercari`、`yahoo_auction`、`yahoo_fleamarket`、`snkrdunk` 四筆（貼上功能認得的網站）。`sales` 與 `review_queue` 的 `sold_on_approx` 表示成交日是約略值，公開頁在日期前寫「約」。
 
 公開角色讀不到 `card_images`、工作階段、紀錄與待審清單。後台角色不能修改或刪除稽核紀錄，也讀不到 `card_images`。刪除卡片時，`card_names`、`card_aliases`、`card_images` 的列由外鍵連帶刪除，不需要另外授權。
 

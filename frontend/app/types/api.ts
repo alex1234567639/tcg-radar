@@ -325,7 +325,7 @@ export interface AdminCardInput {
 
 /** `details` of CONFIRMATION_REQUIRED. */
 export type CardConfirmation =
-  | { code: 'CHANGES_SET_SERIES', setCode: string, fromSeries: number, toSeries: number, cardCount: number }
+  | { code: 'CHANGES_TWIN_SERIES', cardNumber: string, rarity: Rarity, fromSeries: number, toSeries: number }
   | { code: 'MOVES_SALES', saleCount: number }
 
 export interface CardImportChange {
@@ -349,6 +349,8 @@ export interface CardImportRecord {
   unchangedRows: number
   errorRows: number
   changes: CardImportChange[]
+  /** Sets in the file that end up with cards of several series. */
+  mixedSets: { setCode: string, series: number[] }[]
   rowErrors: ImportRowError[]
   ignoredColumns: string[]
 }

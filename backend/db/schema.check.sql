@@ -36,8 +36,8 @@ CREATE FUNCTION pg_temp.sale(overrides jsonb) RETURNS text LANGUAGE sql AS $$
     'price_jpy', 1000, 'sold_on', '2026-01-05', 'is_demo', true) || overrides)
 $$;
 
-INSERT INTO sets (game, code, era) VALUES ('yugioh', 'SM', 2);
-INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-51', 'relief' FROM sets;
+INSERT INTO sets (game, code) VALUES ('yugioh', 'SM');
+INSERT INTO card_prints (set_id, game, card_number, rarity, era) SELECT id, game, 'SM-51', 'relief', 2 FROM sets;
 INSERT INTO platforms (id, name) VALUES ('demo_market', 'Demo'), ('demo_other', 'Demo 2');
 INSERT INTO import_batches (source, is_demo) VALUES ('csv', true);
 DO $$ BEGIN
@@ -61,16 +61,18 @@ SELECT pg_temp.must_fail('is_demo missing', '23502', pg_temp.sale('{"is_demo":nu
 SELECT pg_temp.must_fail('dead link without a check time', '23514', pg_temp.sale('{"link_status":"dead"}'));
 SELECT pg_temp.must_fail('real sale in a demo batch', '23503',
   pg_temp.sale(jsonb_build_object('is_demo', false, 'import_batch_id', (SELECT min(id) FROM import_batches))));
-SELECT pg_temp.must_fail('era 8', '23514', $$INSERT INTO sets (game, code, era) VALUES ('yugioh', 'Z', 8)$$);
-SELECT pg_temp.must_fail('era missing', '23514', $$INSERT INTO sets (game, code) VALUES ('yugioh', 'Z')$$);
+SELECT pg_temp.must_fail('era 8', '23514',
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity, era) SELECT id, game, 'SM-52', 'relief', 8 FROM sets$$);
+SELECT pg_temp.must_fail('era missing', '23514',
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-52', 'relief' FROM sets$$);
 SELECT pg_temp.must_fail('rarity out of scope', '23514',
-  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-52', 'ultra' FROM sets$$);
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity, era) SELECT id, game, 'SM-52', 'ultra', 2 FROM sets$$);
 SELECT pg_temp.must_fail('English card number', '23514',
-  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-EN052', 'relief' FROM sets$$);
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity, era) SELECT id, game, 'SM-EN052', 'relief', 2 FROM sets$$);
 SELECT pg_temp.must_fail('print in a set of another game', '23503',
-  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, 'pokemon', '001', 'x' FROM sets$$);
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity, era) SELECT id, 'pokemon', '001', 'x', 2 FROM sets$$);
 SELECT pg_temp.must_fail('duplicate print', '23505',
-  $$INSERT INTO card_prints (set_id, game, card_number, rarity) SELECT id, game, 'SM-51', 'relief' FROM sets$$);
+  $$INSERT INTO card_prints (set_id, game, card_number, rarity, era) SELECT id, game, 'SM-51', 'relief', 2 FROM sets$$);
 SELECT pg_temp.must_fail('unknown locale', '23514',
   $$INSERT INTO card_names SELECT id, 'fr', 'x' FROM card_prints$$);
 SELECT pg_temp.must_fail('completed batch with rows unaccounted for', '23514',
@@ -96,7 +98,7 @@ SELECT pg_temp.expect_ok('paste batch', $$INSERT INTO import_batches (source, is
 SELECT pg_temp.must_fail('unknown import source', '23514', $$UPDATE import_batches SET source = 'crawler'$$);
 SELECT pg_temp.must_fail('approximate flag missing', '23502', pg_temp.sale('{"sold_on_approx":null}'));
 DO $$ BEGIN
-  IF (SELECT count(*) FROM platforms WHERE id IN ('mercari', 'yahoo_auction', 'snkrdunk') AND is_active) <> 3 THEN
+  IF (SELECT count(*) FROM platforms WHERE id IN ('mercari', 'yahoo_auction', 'yahoo_fleamarket', 'snkrdunk') AND is_active) <> 4 THEN
     RAISE EXCEPTION 'FAILED built-in platforms';
   END IF;
   RAISE NOTICE 'ok built-in platforms';
