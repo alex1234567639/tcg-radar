@@ -351,5 +351,71 @@
 ### `POST /admin/reviews/{id}/dismiss`
 `{ "note": "重複" }`，`note` 可省略。200 回傳更新後的項目，紀錄保留。
 
+## 卡片目錄端點
+
+規則同「登入」與「寫入的共通規則」的驗證、CSRF、稽核；卡片不分示範或真實，所以沒有 `isDemo`。
+一張卡 = 卡號 × 稀有度。期別屬於卡號連字號前的系列代號（`set`）：同代號的卡一定同期別，系列在新增第一張卡時自動建立。
+
+```json
+{
+  "id": "12", "cardNumber": "TDGS-JP040", "setCode": "TDGS", "series": 6, "rarity": "relief",
+  "names": { "zh-TW": "…", "ja": "…", "en": null },
+  "aliases": ["…"],
+  "plateGlyph": "星", "plateGlyphOverride": null,
+  "otherRarities": "unknown",
+  "image": null,
+  "saleCount": 3
+}
+```
+以上稱為 `AdminCard`。
+- `plateGlyph` 是實際顯示的代表字；`plateGlyphOverride` 是站主指定的字，`null` 表示用繁中卡名第一個字。
+- `otherRarities`：這個卡號有沒有印過別的稀有度（含本站不收錄的），`none`、`exist`、`unknown`。只有 `none` 時，沒寫稀有度的標題才會自動收錄（`SPEC.md`「標題解析」）。
+- 同卡號的另一種稀有度已在目錄時一定是 `exist`：新增第二種時兩張都改成 `exist`；硬要設成 `none` 或 `unknown` 回 422 `OTHER_RARITY_EXISTS`。
+- `saleCount` 含示範與真實。
+
+### `GET /admin/cards`
+參數：`q`（規則同公開搜尋）、`series`、`rarity`、`missing`（`zh-TW`、`ja`、`en`、`otherRarities`，找出缺資料的卡）、`page`（每頁 50）。依卡號、稀有度排序；有 `q` 時依搜尋排序。
+`{ "total", "page", "pageSize", "pageCount", "items": ["AdminCard"] }`
+
+### `GET /admin/cards/{id}`
+`AdminCard`。沒有這張卡回 404 `CARD_NOT_FOUND`。
+
+### `POST /admin/cards`、`PUT /admin/cards/{id}`
+```json
+{
+  "cardNumber": "TDGS-JP040", "series": 6, "rarity": "relief",
+  "names": { "zh-TW": "…", "ja": "…", "en": null },
+  "aliases": [], "plateGlyphOverride": null, "otherRarities": "unknown",
+  "confirm": []
+}
+```
+- 整張取代，每欄都要送。201／200 回傳 `AdminCard`。
+- 三個語系至少要有一個卡名。卡號接受全形、小寫，存成標準寫法；沒寫 `JP` 的卡號照原樣保存（早期卡號本來就沒有）。
+- 422 的 `details` 每項為 `{ "field", "code", "value" }`。`field` 是 `cardNumber`、`series`、`rarity`、`names.zh-TW`、`names.ja`、`names.en`、`aliases`、`plateGlyphOverride`、`otherRarities`、`confirm`；`code` 是 `MISSING_VALUE`、`MISSING_NAME`、`INVALID_CARD_NUMBER`、`INVALID_SERIES`、`INVALID_RARITY`、`INVALID_GLYPH`、`INVALID_OTHER_RARITIES`、`OTHER_RARITY_EXISTS`、`INVALID_TEXT`（含控制字元或太長：卡名與俗稱 200 字，俗稱最多 20 個）、`INVALID_VALUE`。
+- 卡號與稀有度已存在：409 `DUPLICATE_CARD`，`details` 為 `[{ "cardId": "12" }]`。
+- 會影響其他資料的修改要再確認一次：409 `CONFIRMATION_REQUIRED`，什麼都不寫入。把 `details` 內的 `code` 全部放進 `confirm` 重送才會執行。
+  - `CHANGES_SET_SERIES`：`{ "code", "setCode", "fromSeries", "toSeries", "cardCount" }`，同系列其他 `cardCount` 張卡的期別會一起改。系列底下沒有其他卡時直接改，不必確認。
+  - `MOVES_SALES`：`{ "code", "saleCount" }`，改了卡號或稀有度，而這張卡已有成交。
+
+### `DELETE /admin/cards/{id}`
+204。已有成交的卡不能刪：409 `CARD_HAS_SALES`，`details` 為 `[{ "saleCount": 3 }]`。
+
+### `POST /admin/cards/imports`：卡片 CSV
+`multipart/form-data`：`file`（UTF-8 CSV，5 MB 內）、`dryRun`（規則同成交匯入）。欄位名稱見 `backend/README.md`。
+```json
+{
+  "fileName": "cards.csv", "dryRun": true,
+  "totalRows": 20, "createdRows": 12, "updatedRows": 3, "unchangedRows": 4, "errorRows": 1,
+  "changes": [{ "line": 5, "cardId": "12", "cardNumber": "TDGS-JP040", "rarity": "relief", "field": "names.en", "from": null, "to": "…" }],
+  "rowErrors": [{ "line": 7, "endLine": 7, "code": "INVALID_SERIES", "column": "series", "value": "9" }],
+  "ignoredColumns": []
+}
+```
+- 卡號與稀有度已在目錄就更新，否則新增。**空白欄位表示不改**，匯入不會清除資料；要清除請用單張編輯。`aliases` 有填就整組取代。
+- 期別在系列已存在時可以不填。和既有系列（或檔案內同系列其他列）不同時是列錯誤 `SERIES_CONFLICT`，不會改系列。
+- 新卡至少要有一個卡名。檔案內同卡號同稀有度重複是 `DUPLICATE_CARD`，第二列起算錯誤。
+- `totalRows` 等於後四項相加。`changes` 只列更新既有卡片的欄位，最多 1000 筆；`rowErrors`、`ignoredColumns` 的上限與檔案層級錯誤同成交匯入。
+- 同一個交易內完成，有錯誤的列略過，其他列照樣寫入。
+
 ## 尚未涵蓋
-後台設定卡片、俗稱、代表字與卡圖（含授權確認）的端點。資料欄位已備妥；`SPEC.md` 的 v1 後台頁面未列此項，需要時再定。
+後台設定卡圖（含授權確認）的端點。資料欄位已備妥，等站主提供圖片時再定。
