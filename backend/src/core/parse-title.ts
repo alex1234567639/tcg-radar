@@ -30,7 +30,7 @@ function flag(text: string, pattern: RegExp, hard: () => void, soft: () => void)
 // ---------- lots, fakes, editions ----------
 
 const LOT = /まとめ(?!買)|(?<!カ|リ|オフ)セット(?!アップ)|詰め?合わ?せ|福袋|オリパ|引退品|大量|複数枚|(?<![A-Z0-9])[X×✕✖*]\s*(?:[2-9]|[1-9][0-9])(?![A-Z0-9])|[2-9]種/g;
-const LOT_MAYBE = /まとめ買|連番|(?<!ス)ペア|コンプ/;
+const LOT_MAYBE = /まとめ買|連番|(?:ほか|他)に?\s*(?:1|一)\s*[枚点]|(?<!ス)ペア|コンプ/;
 const COUNT_OF_CARDS = /(?<![0-9])([0-9]+|[二三四五六七八九十両]+)\s*枚(?!目)/g;
 // "世界に3枚" describes scarcity and "スリーブ2枚" an extra, not the number of cards for sale.
 const NOT_CARDS_FOR_SALE = /(?:(?:世界|現存|国内|POP|全|限定)[^\s]{0,4}|スリーブ|ローダー|ケース)\s*$/;
@@ -54,7 +54,7 @@ const FAKE = /レプリカ(?!ント)|(?<![ァ-ヶー])オリカ(?!ルコス)|オ
 const REPRINTED = /(?<!未)再録(?!\s*(?:なし|無し|無|され|ありません))/;
 
 const FOREIGN = /英語版|英版|北米版|米国版|欧州版|アジア版|海外版|韓国版|韓国語|中国版|中国語|ENGLISH|KOREAN/g;
-const FOREIGN_MAYBE = /英語(?!版)|(?<![A-Z0-9])1ST ?ED/;
+const FOREIGN_MAYBE = /英語(?!版)|アジア(?!版)|(?<![A-Z0-9])1ST ?ED/;
 
 const NOT_A_CARD = /空ケース|(?:ケース|ラベル|写真|画像)のみ|用ケース/;
 

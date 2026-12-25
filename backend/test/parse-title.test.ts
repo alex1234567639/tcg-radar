@@ -193,6 +193,8 @@ describe('titles for review', () => {
     ['PSA10 世界に3枚 レリーフ SM-51', 'POSSIBLE_LOT'],
     ['PSA10 連番 レリーフ SM-51', 'POSSIBLE_LOT'],
     ['PSA10 レリーフ SM-51 カード3点', 'POSSIBLE_LOT'],
+    ['PSA10 レリーフ SM-51 ほか1枚', 'POSSIBLE_LOT'],
+    ['PSA10 アジア レリーフ SM-51', 'POSSIBLE_NON_JAPANESE'],
     ['PSA10 レリーフ SM-51 レプリカではありません', 'POSSIBLE_REPRINT'],
     ['PSA10 レリーフ SM-51 再録', 'POSSIBLE_REPRINT'],
     ['PSA10 1st Edition レリーフ SM-51', 'POSSIBLE_NON_JAPANESE'],

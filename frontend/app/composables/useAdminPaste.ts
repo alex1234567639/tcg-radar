@@ -27,6 +27,8 @@ export interface PasteNode {
 const SKIP = new Set(['SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'TITLE', 'META', 'LINK', 'CANVAS', 'VIDEO', 'AUDIO', 'SELECT', 'TEXTAREA', 'MATH'])
 const BLOCK = new Set(('ADDRESS ARTICLE ASIDE BLOCKQUOTE BR BUTTON DD DETAILS DIV DL DT FIELDSET FIGCAPTION FIGURE FOOTER FORM '
   + 'H1 H2 H3 H4 H5 H6 HEADER HR LI MAIN MENU NAV OL P PRE SECTION SUMMARY TABLE TBODY TD TFOOT TH THEAD TR UL').split(' '))
+// Text the owner did not see is not evidence.
+const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i
 // A copied page carries its computed styles, and most of its boxes are spans.
 const BLOCK_STYLE = /(?:^|;)\s*display\s*:\s*(?:block|flex|grid|table|list-item|flow-root)/i
 
@@ -43,9 +45,8 @@ function webHref(value: string | null): string | null {
 /** Reads a parsed page without touching it. Walks with a stack: a page may be nested deeper than calls may go. */
 export function pasteTokens(root: PasteNode): PasteToken[] {
   const tokens: PasteToken[] = []
-  // Never merged, and each with its edge: readPaste counts them to tell the gap between two listings
-  // from the gaps inside one.
-  const breakLine = (edge: 'open' | 'close' | 'point') => void tokens.push({ type: 'break', edge })
+  // Never merged, and each with its edge: readPaste rebuilds the boxes of the page from them.
+  const breakLine = (edge: 'open' | 'close' | 'point', cell = false) => void tokens.push({ type: 'break', edge, ...(cell && { cell }) })
   const stack: (PasteNode | (() => void))[] = [root]
   // Inside this many crossed-out elements: an old price written there must not be read as the price.
   let struck = 0
@@ -70,6 +71,7 @@ export function pasteTokens(root: PasteNode): PasteToken[] {
       continue
     }
     const style = node.getAttribute?.('style') ?? ''
+    if (HIDDEN_STYLE.test(style)) continue
     if (STRUCK.has(name) || STRUCK_STYLE.test(style)) {
       struck++
       stack.push(() => struck--)
@@ -77,8 +79,9 @@ export function pasteTokens(root: PasteNode): PasteToken[] {
     if (BLOCK.has(name) || BLOCK_STYLE.test(style)) {
       if (name === 'BR' || name === 'HR') breakLine('point')
       else {
-        breakLine('open')
-        stack.push(() => breakLine('close'))
+        const cell = name === 'TD' || name === 'TH'
+        breakLine('open', cell)
+        stack.push(() => breakLine('close', cell))
       }
     }
     const href = name === 'A' ? webHref(node.getAttribute?.('href') ?? null) : null
@@ -120,6 +123,8 @@ export interface PasteRow {
   ownDate: boolean
   /** Two pastes disagreed, so the value was dropped and has to be typed. */
   clash: { price: boolean, date: boolean }
+  /** A later paste shows it as still for sale. */
+  forSale: boolean
   /** Typed. Only used when the page gave no price. */
   price: string
   /** What the owner, or the first check, decided. Null: goes to the review queue. */
@@ -144,10 +149,10 @@ export interface PastePage {
 export interface PasteDraft { nextId: number, pages: PastePage[], rows: PasteRow[], sharedDate: string }
 export const emptyPasteDraft = (): PasteDraft => ({ nextId: 1, pages: [], rows: [], sharedDate: '' })
 
-const listingKey = ({ platformId, listingId }: PastedListing) => `${platformId}/${listingId}`
+const listingKey = ({ platformId, listingId }: Pick<PastedListing, 'platformId' | 'listingId'>) => `${platformId}/${listingId}`
 
 /** Adds one paste to what is there. Null: it would be more than one request can take. */
-export function addPaste(draft: PasteDraft, { listings, unreadable, onSale }: PasteResult): PastePage | null {
+export function addPaste(draft: PasteDraft, { listings, unreadable, onSale, onSaleListings }: PasteResult): PastePage | null {
   // What is left of finished pages would only be in the way.
   if (!draft.rows.some(isOpen)) Object.assign(draft, { pages: [], rows: [] })
   const known = new Map(draft.rows.map((r) => [listingKey(r.listing), r]))
@@ -168,9 +173,14 @@ export function addPaste(draft: PasteDraft, { listings, unreadable, onSale }: Pa
     mergeRow(row, listing)
   }
   if (listed) draft.pages.push(page)
+  for (const listing of onSaleListings) {
+    const row = known.get(listingKey(listing))
+    // Its price is an asking price. The owner can still tick it, having seen why it was taken out.
+    if (row && row.choice !== 'dismiss') Object.assign(row, { forSale: true, choice: 'leave', touched: true })
+  }
   draft.rows.push(...fresh.map((listing): PasteRow => ({
     id: draft.nextId++, listing, pages: [page.id], check: null, extra: [], cardId: null, grade: null,
-    soldOn: listing.soldOn ?? '', soldOnApprox: listing.soldOnApprox, sharedDate: false, ownDate: false, clash: { price: false, date: false }, price: '', choice: null, touched: false, errors: [],
+    soldOn: listing.soldOn ?? '', soldOnApprox: listing.soldOnApprox, sharedDate: false, ownDate: false, clash: { price: false, date: false }, forSale: false, price: '', choice: null, touched: false, errors: [],
   })))
   return page
 }
@@ -179,12 +189,15 @@ export function addPaste(draft: PasteDraft, { listings, unreadable, onSale }: Pa
 function mergeRow(row: PasteRow, incoming: PastedListing): void {
   const before = row.listing
   const merged = mergeListing(before, incoming)
+  if (incoming.soldStated) row.forSale = false
   // A dropped value stays dropped, unless a page that calls it sold now settles what asking prices did not.
   const settled = incoming.soldStated && !before.soldStated
+  // What the owner typed stands, as with a date.
+  const ownPrice = before.priceJpy === null && readPrice(row.price) !== null
   const price = (row.clash.price && !settled) || (merged.priceJpy === null && (before.priceJpy ?? incoming.priceJpy) !== null)
   const date = (row.clash.date && !settled) || (merged.soldOn === null && (before.soldOn ?? incoming.soldOn) !== null)
   row.clash = { price: price && !(settled && merged.priceJpy !== null), date: date && !row.ownDate }
-  row.listing = row.clash.price ? { ...merged, priceJpy: null } : merged
+  row.listing = row.clash.price || ownPrice ? { ...merged, priceJpy: null } : merged
   if (row.clash.date) Object.assign(row, { soldOn: '', soldOnApprox: false, sharedDate: false })
   else if (!row.ownDate && merged.soldOn) Object.assign(row, { soldOn: merged.soldOn, soldOnApprox: merged.soldOnApprox, sharedDate: false })
   if (isClashed(row) && row.choice === 'sale') row.choice = null

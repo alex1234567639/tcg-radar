@@ -6,6 +6,9 @@
 // A wrong price or date looks perfectly normal, so a value is taken only when the text around it is
 // known and harmless. Everything else stays null for the owner to fill in: do not widen a rule here
 // without asking what a shipping fee, a list price or a converted amount would look like under it.
+//
+// Which text belongs to which item is decided by the elements of the page alone: an item owns what is
+// in its own box, and nothing outside of it. How near something stands to a link says nothing.
 
 import { findCardNumbers } from './card-number.ts';
 import { addDays, daysBetween, makeDate, toTokyoDate } from './dates.ts';
@@ -27,8 +30,8 @@ export const PASTE_PLATFORMS: readonly PastePlatform[] = ['mercari', 'yahoo_auct
 
 /**
  * The pasted fragment in reading order. `break`: edges of block elements, table cells and rows, and <br>.
- * `edge` says which one: with it an empty box between two lines does not push them apart. Without it
- * every break counts, and a page with such boxes may be read as if its items ended there.
+ * `edge` says which one, and is what the boxes are rebuilt from: without it only the links are boxes.
+ * `cell`: the element is a <td> or <th>. Without it a table row is read like any other box.
  */
 export type PasteToken =
   | { type: 'text'; text: string }
@@ -37,7 +40,7 @@ export type PasteToken =
   | { type: 'link'; href: string }
   | { type: 'endlink' }
   | { type: 'image'; alt: string }
-  | { type: 'break'; edge?: 'open' | 'close' | 'point' };
+  | { type: 'break'; edge?: 'open' | 'close' | 'point'; cell?: boolean };
 
 export interface PastedListing {
   platformId: PastePlatform;
@@ -58,6 +61,8 @@ export interface PasteResult {
   unreadable: number;
   /** Items whose own text says that they are still for sale. Not in `listings`. */
   onSale: number;
+  /** The same items, so that an earlier paste of them can be taken back. */
+  onSaleListings: { platformId: PastePlatform; listingId: string }[];
   /** Why no item link was recognized at all. */
   problem: 'EMPTY' | 'NO_LINKS' | 'UNKNOWN_SITE' | null;
 }
@@ -149,151 +154,82 @@ function readLink(href: string): LinkTarget {
   return { kind: 'other', site: relative ? null : 'unknown' };
 }
 
-// ---------- lines and items ----------
+// ---------- the page as a tree ----------
 
 interface Line {
   raw: string;
   /** normalizeText(raw) */
   text: string;
-  inLink: boolean;
-  /** Number of breaks since the line or link before it. */
-  breaks: number;
-  /** Text of a link to something else, such as an advertisement or a shop. What follows may belong to it. */
-  cut: boolean;
+  /** The description of a picture. */
+  image: boolean;
+  /** Its place in the page. */
+  at: number;
 }
 
-interface Item {
-  /** Null for an item that only separates others. */
-  listing: { platform: PastePlatform; id: string } | null;
-  product: string | null;
-  /** The heading or footer of another section. */
-  section: boolean;
-  /** Between the first and the last link of this item, inside or outside the links. */
-  own: Line[];
-  alts: string[];
+/** A block element or a link. */
+interface Box {
+  parent: Box | null;
+  depth: number;
+  children: (Box | Line)[];
+  link: LinkTarget | null;
+  cell: boolean;
+  /** Place in the page of the last thing before its end. */
+  end: number;
+  /** The item whose links are in here, or MANY. */
+  who: string | null;
+  /** Has a link to something else, such as an advertisement or a shop. */
+  strays: boolean;
 }
-
-interface Gap {
-  lines: Line[];
-  /** Number of breaks after the last line. */
-  endBreaks: number;
-}
-
-interface Layout {
-  items: Item[];
-  /** gaps[i] lies before items[i]; the last one follows the last item. */
-  gaps: Gap[];
-  hasContent: boolean;
-  /** All breaks say which edge they are, so the distances are exact. */
-  exact: boolean;
-  sawKnownSite: boolean;
-  sawUnknownSite: boolean;
-}
-
-/** Headings and footers after which nothing belongs to the item above. */
-const SECTION = /^(?:おすすめ|オススメ|関連(?:商品|する|ワード|キーワード)|この商品を|最近(?:見|チェック)|あなた(?:に|への)|閲覧履歴|よく一緒|保存した検索|カテゴリーから|カテゴリから|ヘルプ|利用規約|プライバシー|会社概要|ページトップ|©|\(C\)|COPYRIGHT)/;
+const MANY = '*';
+const isBox = (x: Box | Line): x is Box => 'children' in x;
+const boxesOf = (box: Box): Box[] => box.children.filter(isBox);
 
 /** Stands where crossed-out text was. */
 const STRUCK = '\uFFFC';
 const STRUCK_EDGE = /^[ \uFFFC]+|(?<![ \uFFFC])[ \uFFFC]+$/g;
 const tidy = (s: string): string => s.replace(/[\u00AD\u200B-\u200F\u2060\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
 
-type Edge = Extract<PasteToken, { type: 'break' }>['edge'];
-
-/** How far apart two pieces of text are: the elements left and entered on the way from one to the other. */
-interface Distance {
-  left: number;
-  entered: number;
-  unknown: number;
-  points: number;
+interface Page {
+  root: Box;
+  /** Every box, parents first. */
+  boxes: Box[];
+  /** How many lines there are. */
+  size: number;
 }
-const nowhere = (): Distance => ({ left: 0, entered: 0, unknown: 0, points: 0 });
-function pass(d: Distance, edge: Edge): void {
-  if (edge === 'open') d.entered++;
-  else if (edge === undefined) d.unknown++;
-  else if (edge === 'point') d.points = 1;
-  else if (d.entered > 0) d.entered--;
-  else d.left++;
-}
-const total = (d: Distance): number => d.left + d.entered + d.unknown + d.points;
 
-function layOut(tokens: readonly PasteToken[]): Layout {
-  const out: Layout = {
-    items: [], gaps: [{ lines: [], endBreaks: 0 }], hasContent: false, exact: true, sawKnownSite: false, sawUnknownSite: false,
-  };
-  let gap = out.gaps[0]!;
-  let current: Item | null = null;
-  /** The gap above an item whose link has shown nothing yet: breaks inside the link still widen it. */
-  let entering: { gap: Gap; way: Distance } | null = null;
-  let link: LinkTarget | null = null;
-  let way = nowhere();
+function buildPage(tokens: readonly PasteToken[]): Page {
+  const box = (parent: Box | null, link: LinkTarget | null = null, cell = false): Box =>
+    ({ parent, depth: 0, children: [], link, cell, end: 0, who: null, strays: false });
+  let root = box(null);
+  let here = root;
+  let links = 0;
+  let size = 0;
   let parts: string[] = [];
   let length = 0;
 
-  function flush(): void {
-    if (parts.length === 0) return;
-    const raw = tidy(parts.join('').slice(0, MAX_LINE));
+  const add = (raw: string, image: boolean): void => {
+    if (raw !== '') here.children.push({ raw, text: normalizeText(raw).slice(0, MAX_LINE), image, at: size++ });
+  };
+  const flush = (): void => {
+    if (parts.length > 0) add(tidy(parts.join('').slice(0, MAX_LINE)), false);
     parts = [];
     length = 0;
-    if (raw === '') return;
-    out.hasContent = true;
-    entering = null;
-    // Kept only to end what belongs to the item above, and for the doubts it may raise.
-    const cut = link?.kind === 'other';
-    const line: Line = { raw, text: normalizeText(raw).slice(0, MAX_LINE), inLink: link !== null, breaks: total(way), cut };
-    way = nowhere();
-    if (link && !cut) current?.own.push(line);
-    else if (!cut && SECTION.test(line.text)) open({ listing: null, product: null, section: true, own: [], alts: [] });
-    else gap.lines.push(line);
-  }
-
-  function cross(edge: Edge): void {
-    pass(way, edge);
-    if (edge === undefined) out.exact = false;
-    if (!entering) return;
-    pass(entering.way, edge);
-    entering.gap.endBreaks = total(entering.way);
-  }
-
-  function open(item: Item): void {
-    gap.endBreaks = total(way);
-    entering = item.section ? null : { gap, way };
-    way = nowhere();
-    out.items.push(item);
-    gap = { lines: [], endBreaks: 0 };
-    out.gaps.push(gap);
-    current = item;
-  }
-
-  function enter(target: LinkTarget): void {
-    if (target.kind === 'other') {
-      if (target.site === 'known') out.sawKnownSite = true;
-      if (target.site === 'unknown') out.sawUnknownSite = true;
-      // Also without text: a picture may be all there is of an advertisement.
-      gap.lines.push({ raw: '', text: '', inLink: true, breaks: total(way), cut: true });
-      way = nowhere();
-      return;
+  };
+  const enter = (child: Box): void => {
+    here.children.push(child);
+    here = child;
+  };
+  const leave = (): void => {
+    here.end = size;
+    if (here.link) links--;
+    if (!here.parent) {
+      // The selection began inside this element.
+      root = box(null);
+      root.children.push(here);
+      here.parent = root;
     }
-    const listing = target.kind === 'listing' ? { platform: target.platform, id: target.id } : null;
-    const product = target.kind === 'foreign' ? target.product
-      : target.platform === 'snkrdunk' ? target.id.split('-')[0]! : null;
-    if (target.kind === 'foreign') {
-      if (product !== null) out.sawKnownSite = true;
-      else out.sawUnknownSite = true;
-    }
-    const same = current !== null && (listing
-      ? current.listing?.platform === listing.platform && current.listing.id === listing.id
-      // A used item may link to its product; that does not start another item.
-      : product !== null && current.product === product);
-    if (same && current) {
-      // Text between two links of one item is its own, unless something else stands between them.
-      for (const line of beforeCut(gap.lines)) current.own.push(line);
-      gap.lines = [];
-      way = nowhere();
-    } else {
-      open({ listing, product, section: false, own: [], alts: [] });
-    }
-  }
+    here = here.parent;
+  };
 
   for (const token of tokens) {
     switch (token.type) {
@@ -313,70 +249,205 @@ function layOut(tokens: readonly PasteToken[]): Layout {
           length += STRUCK.length;
         }
         break;
+      case 'image':
+        flush();
+        add(tidy(token.alt.slice(0, MAX_LINE)), true);
+        break;
       case 'break':
         flush();
-        cross(token.edge);
+        if (token.edge === 'open') enter(box(here, null, token.cell === true));
+        else if (token.edge === 'close') {
+          while (here.link) leave();
+          leave();
+        }
         break;
       case 'link':
         flush();
-        out.hasContent = true;
-        link = readLink(token.href);
-        enter(link);
+        enter(box(here, readLink(token.href)));
+        links++;
         break;
       case 'endlink':
         flush();
-        entering = null;
-        link = null;
-        break;
-      case 'image':
-        entering = null;
-        if (link && link.kind !== 'other') out.items.at(-1)?.alts.push(token.alt.slice(0, MAX_LINE));
+        if (links > 0) {
+          while (!here.link) leave();
+          leave();
+        }
         break;
     }
   }
   flush();
-  gap.endBreaks = total(way);
-  return out;
-}
+  for (let b: Box | null = here; b; b = b.parent) b.end = size;
 
-/** The lines before the first link to something else, and that link's text. */
-function beforeCut(lines: readonly Line[]): Line[] {
-  const at = lines.findIndex((l) => l.cut);
-  if (at < 0) return [...lines];
-  return [...lines.slice(0, at), ...lines.slice(at, at + 2).filter((l) => l.cut)];
-}
-
-// ---------- labelled values ----------
-
-interface Label {
-  role: string;
-  end: number;
-}
-
-/** The last label in `text`, if at most `reach` characters without digits follow it. */
-function lastLabel(text: string, pattern: RegExp, reach: number): string | null {
-  let last: Label | null = null;
-  for (const m of text.matchAll(pattern)) {
-    const role = Object.entries(m.groups ?? {}).find(([, v]) => v !== undefined)?.[0];
-    if (role !== undefined) last = { role, end: m.index + m[0].length };
+  const boxes: Box[] = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const b = stack.pop()!;
+    b.depth = b.parent ? b.parent.depth + 1 : 0;
+    boxes.push(b);
+    stack.push(...boxesOf(b).reverse());
   }
-  if (!last) return null;
-  const rest = text.slice(last.end);
-  return rest.length <= reach && !/\d/.test(rest) ? last.role : null;
+  return { root, boxes, size };
 }
 
-/** Whether the line holds nothing after its last label, so that the label describes the next line. */
-const danglingLabel = (text: string, pattern: RegExp): string | null => {
-  const bare = text.replace(/(?<![\s:()\[\]])[\s:()\[\]]+$/, '');
-  return lastLabel(bare, pattern, 0);
-};
+const keyOf = (platform: PastePlatform, id: string): string => `${platform}:${id}`;
+
+function findOwners({ boxes }: Page): void {
+  // A used item may link to its product; that is no other item.
+  const products = new Set(boxes.flatMap(({ link }) => (link?.kind === 'listing' && link.platform === 'snkrdunk' ? link.id.split('-')[0]! : [])));
+  let foreign = 0;
+  for (const b of boxes.toReversed()) {
+    const { link, parent } = b;
+    if (link?.kind === 'listing') b.who = b.who === null ? keyOf(link.platform, link.id) : MANY;
+    else if (link?.kind === 'foreign' && !(link.product !== null && products.has(link.product))) b.who = `foreign ${foreign++}`;
+    else if (link) b.strays = true;
+    if (!parent) continue;
+    parent.strays ||= b.strays;
+    if (b.who !== null) parent.who = parent.who === null || parent.who === b.who ? b.who : MANY;
+  }
+}
+
+// ---------- the box of each item ----------
+
+interface Frame {
+  box: Box;
+  /**
+   * `box`: all of it belongs to the item. `alone`: nothing on the page to compare it with.
+   * `links`: only the links do; what else is in there can only raise doubts.
+   */
+  trust: 'box' | 'alone' | 'links';
+}
+
+/** Down to `depth` as long as only one box holds links: the smallest box that has them all. */
+function descend(box: Box, depth: number): Box {
+  while (box.depth < depth && !box.link) {
+    const inner = boxesOf(box).filter((b) => b.who !== null);
+    if (inner.length !== 1) break;
+    box = inner[0]!;
+  }
+  return box;
+}
+
+/**
+ * The box of an item is the largest one without a link to another item, provided that it is one of a
+ * series: a section with a heading and a single item is as large, but its heading is not the item's.
+ */
+function findFrames({ root, boxes }: Page): Frame[] {
+  if (root.who === null) return [];
+  if (root.who !== MANY) {
+    const box = descend(root, Infinity);
+    if (box === root) return boxesOf(root).filter((b) => b.who !== null).map((b) => ({ box: b, trust: 'links' }));
+    return box.link && box.parent !== root ? [{ box: box.parent!, trust: 'alone' }] : [{ box, trust: box.link ? 'links' : 'alone' }];
+  }
+  const frames: Frame[] = [];
+  /** How deep the items' boxes lie in here; NaN if not all alike. */
+  const depths = new Map<Box, number>();
+  for (const parent of boxes.toReversed()) {
+    if (parent.who !== MANY) continue;
+    const inner = boxesOf(parent).filter((b) => b.who !== null);
+    const groups = inner.filter((b) => b.who === MANY);
+    const singles = inner.filter((b) => b.who !== MANY);
+    const found = new Set(groups.map((b) => depths.get(b) ?? NaN));
+    let depth = found.size === 1 ? [...found][0]! : NaN;
+    // One card in the last row of a grid is as deep as the cards in the other rows.
+    const isSeries = singles.length > 2 * groups.length;
+    if (isSeries) depth = groups.length === 0 || depth === parent.depth + 1 ? parent.depth + 1 : NaN;
+    depths.set(parent, depth);
+    for (const single of singles) {
+      const box = isSeries || Number.isNaN(depth) ? single : descend(single, depth);
+      frames.push({ box, trust: isSeries || box.link || box.depth === depth ? 'box' : 'links' });
+    }
+  }
+  const order = new Map(boxes.map((b, i) => [b, i]));
+  return frames.filter((f) => !f.box.who!.startsWith('foreign ')).sort((a, b) => order.get(a.box)! - order.get(b.box)!);
+}
+
+/** A line as part of an item. */
+interface Entry extends Line {
+  inLink: boolean;
+  /** Text of something else in the item's box: never a value of the item. */
+  cut: boolean;
+  /** The heading of a table column, put above the value of the row. */
+  heading: boolean;
+}
+
+/** The lines in the box. `mixed`: an advertisement stands among them without a box of its own. */
+function linesOf(frame: Box, headings: readonly string[] | null): { lines: Entry[]; mixed: boolean } {
+  const lines: Entry[] = [];
+  let mixed = false;
+  const stack = [{ box: frame, next: 0, cut: false, inLink: frame.link !== null }];
+  while (stack.length > 0) {
+    const top = stack.at(-1)!;
+    const child = top.box.children[top.next++];
+    if (child === undefined) {
+      stack.pop();
+      continue;
+    }
+    if (!isBox(child)) {
+      lines.push({ ...child, inLink: top.inLink, cut: top.cut, heading: false });
+      continue;
+    }
+    const stray = child.who === null && child.strays;
+    if (child.who !== null) top.cut = false;
+    if (headings && top.box === frame) {
+      const text = headings[top.next - 1]!;
+      if (text !== '') lines.push({ raw: text, text, image: false, at: -1, inLink: false, cut: false, heading: true });
+    }
+    stack.push({ box: child, next: 0, cut: top.cut || stray, inLink: top.inLink || child.link?.kind === 'listing' });
+    // What follows a link that has no box of its own may be about that link.
+    if (stray && child.link) {
+      top.cut = true;
+      if (child.link.kind === 'other' && child.link.site === 'unknown') mixed = true;
+    }
+  }
+  return { lines, mixed };
+}
+
+const isRow = (box: Box): boolean => box.children.length > 1 && box.children.every((c) => isBox(c) && c.cell);
+
+function textOf(box: Box): string {
+  const texts: string[] = [];
+  const stack: (Box | Line)[] = [box];
+  while (stack.length > 0) {
+    const x = stack.pop()!;
+    if (isBox(x)) for (const c of x.children.toReversed()) stack.push(c);
+    else texts.push(x.text);
+  }
+  return texts.join(' ').slice(0, MAX_LINE);
+}
+
+/** Finds the headings above the rows of a table. */
+function headingFinder(): (row: Box) => string[] | null {
+  const known = new Map<Box, string[] | null>();
+  const above = (box: Box): string[] | null => {
+    let headings = known.get(box);
+    if (headings === undefined) {
+      headings = null;
+      for (const child of box.children) {
+        if (!isBox(child)) continue;
+        if (child.who !== null) break;
+        // The heading may have a <thead> around it.
+        const row = isRow(child) ? child : boxesOf(child).find(isRow);
+        const texts = row ? row.children.map((c) => textOf(c as Box)) : [];
+        if (texts.some((t) => /価格|落札|終了|日時/.test(t)) && !texts.some((t) => /\d/.test(t))) headings = texts;
+      }
+      known.set(box, headings);
+    }
+    return headings;
+  };
+  return (row) => {
+    const body = row.parent;
+    return body && (above(body) ?? (body.parent && above(body.parent)));
+  };
+}
 
 // ---------- prices ----------
 
 const NUMBER = '(?:\\d{1,3}(?:,\\d{3})+|\\d{1,10})';
 const YEN = `(?:(?<![A-Z.])(?:JP)?¥ ?${NUMBER}(?![\\d.,]| ?[万千億])(?: ?円)?|(?<![\\d.,])${NUMBER} ?円)`;
 const TAX_INCLUDED = '(?: ?\\(?税込み?\\)?)?';
-const SOLD_BADGE = '(?:SOLD(?: ?OUT)?|売り切れ|売切れ?)!?';
+const SOLD_BADGE = '(?:SOLD(?: ?OUT)?|売り?切れ(?:ました)?|売切|(?:売却|落札)済み?|落札されました)!?';
+/** Only the whole line: "SOLD商品を見る" and "500点が売れました" say nothing about this item. */
+const IS_BADGE = new RegExp(`^[\\[(【]?${SOLD_BADGE}[\\])】]?$`);
 /** The whole line is one amount in yen, at most with the badge that the item was sold. */
 const WHOLE_PRICE = new RegExp(`^(?:${SOLD_BADGE}[ :/|-]*)?(${YEN})${TAX_INCLUDED}(?:[ /|-]*${SOLD_BADGE})?$`);
 /** Any trace of money, understood or not. */
@@ -384,7 +455,7 @@ const MONEY = /¥|\d ?[万千億]?円|\d ?[万億](?![a-z])/;
 
 const FOREIGN_MONEY = new RegExp(
   '[$€£₩₱฿₫₹₽]|(?:CN|RMB|HK|TW) ?¥|(?<![A-Z])(?:USD|TWD|NTD|HKD|CNY|RMB|EUR|GBP|KRW|SGD|MYR|THB|IDR|VND|AUD|CAD)(?![A-Z])' +
-    '|\\d ?(?:元|圓|塊)|(?:人民|台|臺|港|日)[幣币]|[美歐欧港]元|美金|ドル|ユーロ|ウォン|ペソ|バーツ',
+    '|(?<![A-Z])NT ?\\d|\\d ?(?:元|圓|塊)|(?:人民|台|臺|港|日)[幣币]|[美歐欧港]元|美金|ドル|ユーロ|ウォン|ペソ|バーツ',
 );
 const CONVERTED = /[≈≒≃≅∼]|(?<![予契成規節条制倹括婚集])約|[~〜] ?¥|およそ|換算|(?<![A-Z])(?:ABOUT|APPROX|EST)(?![A-Z])/;
 /** Words of amounts that are not what the item was sold for. */
@@ -401,108 +472,117 @@ const NAMES_AN_AMOUNT = /(?:(?<!無)料|[代費税額金値価賃]|価格|PRICE|
 const PLAIN_PRICE_WORD = /^(?:価格|PRICE|税込み?|\(税込み?\)) ?:?$/;
 
 const FINAL_LABEL = '(?:落札(?:価格|金額|額)?|成約(?:価格|金額|額)?|売却(?:価格|金額|額)|SOLD (?:FOR|PRICE)|FINAL PRICE|WINNING BID)';
-const HAS_FINAL_LABEL = new RegExp(FINAL_LABEL);
 const LABEL_ONLY = new RegExp(`^${FINAL_LABEL} ?:?$`);
 const LABELLED = new RegExp(`(?<![^ |/)\\],])${FINAL_LABEL} ?:? ?(${YEN})`);
 const SOLD_AT = new RegExp(`(?<![^ |/)\\],])(${YEN}) ?(?:で|にて)落札(?:されました|しました)?`);
-/** All that may stand in one line with a labelled price. */
-const HARMLESS = new RegExp(
-  `${SOLD_BADGE}|送料(?:無料|込み?)|(?:開始|即決|現在|送料)(?:価格|時)? ?:? ?${YEN}|入札(?:件数|数)? ?:? ?\\d+ ?件?|\\d+ ?入札` +
-    '|(?:終了|落札)(?:日時|日)? ?:? ?(?:20\\d\\d[-/.年])?\\d{1,2}[-/.月]\\d{1,2}日?(?: ?\\(.\\))?(?: ?\\d{1,2}[:時]\\d{2}分?)?|\\(?税込み?\\)?|\\(?税 ?0 ?円\\)?|[ |/,:・-]',
+/** What an item says about itself besides price and date. Known, so it cannot be the name of an amount. */
+const PIECE = new RegExp(
+  `${SOLD_BADGE}|(?:全国一律)?送料(?:無料|込み?)|(?:開始|即決|現在|送料)(?:価格|時)? ?:? ?${YEN}|\\(?税込み?\\)?|\\(?税 ?0 ?円\\)?|匿名配送` +
+    '|(?:入札|落札|いいね!?|ウォッチ(?:リスト)?|お気に入り|コメント)(?:件数|数)? ?:? ?\\d{1,5}(?!\\d|[/.,:年月]) ?[件人]?|(?<!\\d)\\d{1,5} ?(?:件の)?(?:入札|いいね!?)|[♡♥❤☆★] ?\\d{0,5}(?!\\d|[/.,:年月])' +
+    '|新品|中古|未使用に近い|未使用|目立った傷や汚れなし|やや傷や汚れあり|傷や汚れあり|(?<![A-Z])(?:PSA|ARS) ?(?:鑑定)?(?:10|[1-9])(?:\\+|(?![\\d.,]))|(?<![A-Z])(?:GEM ?)?MINT(?![A-Z])|[ |/,:・-]',
   'g',
 );
-const isHarmless = (text: string): boolean => text.replace(HARMLESS, '') === '';
+const strip = (text: string): string => text.replace(PIECE, '');
 
 function toPrice(amount: string): number | null {
   const value = Number(amount.replace(/[^\d]/g, ''));
   return value > 0 && value <= MAX_PRICE ? value : null;
 }
 
-/** A line of the item with what it is to the price. */
-interface PriceLine {
-  text: string;
-  isTitle: boolean;
-  cut: boolean;
-}
+const HAS_BADGE = new RegExp(SOLD_BADGE);
 
 /** Puts "¥" / "15,000", "15,000" / "円" and "落札" / "15,000円" back together when a break separates them. */
-function joinPrices(lines: readonly PriceLine[]): PriceLine[] {
-  const out: PriceLine[] = [];
-  const attach = (line: PriceLine, by: string) => {
-    out[out.length - 1] = { ...line, text: out.at(-1)!.text + by + line.text };
-  };
+function joinPrices(lines: readonly Fact[]): Fact[] {
+  const out: Fact[] = [];
+  const isPlain = (l: Fact): boolean => !l.cut && !l.isTitle && !l.image;
   for (const line of lines) {
     const before = out.at(-1);
-    if (before && !before.cut && !before.isTitle && !line.cut && !line.isTitle &&
+    if (before && isPlain(before) && isPlain(line) &&
       ((/^(?:JP)?¥$/.test(before.text) && /^\d/.test(line.text)) || (/^\d[\d,]*$/.test(before.text) && line.text === '円'))) {
-      attach(line, '');
+      out[out.length - 1] = { ...line, from: before.from, text: before.text + line.text };
     } else out.push(line);
   }
   const joined = out.splice(0);
-  joined.forEach((line, i) => {
+  for (const line of joined) {
     const label = out.at(-1);
     const above = out.at(-2);
     // Of two labels in a row, nothing says which one the next amount belongs to.
     const stacked = above !== undefined && !above.isTitle && !MONEY.test(above.text) &&
       (OTHER_AMOUNT.test(above.text) || NAMES_AN_AMOUNT.test(above.text) || LABEL_ONLY.test(above.text));
-    if (label && i > 0 && !label.isTitle && !line.isTitle && !line.cut && LABEL_ONLY.test(label.text) && MONEY.test(line.text)) {
-      attach(line, stacked ? ' ? ' : ' ');
+    if (label && isPlain(label) && isPlain(line) && LABEL_ONLY.test(label.text) && MONEY.test(line.text)) {
+      out[out.length - 1] = { ...line, from: label.from, text: `${label.text} ${stacked ? '? ' : ''}${line.text}` };
     } else out.push(line);
-  });
+  }
   return out;
 }
 
-/** The final price if the text leaves no other reading, otherwise null. */
-function findPrice(scope: readonly PriceLine[], title: string): number | null {
-  const lines = joinPrices(scope);
-  const others = lines.filter((l) => !l.isTitle);
-  if (others.some((l) => FOREIGN_MONEY.test(l.text))) return null;
+interface Price {
+  value: number;
+  /** The text calls it the final price. */
+  isFinal: boolean;
+  line: Fact;
+}
 
-  const labelled = new Set<number | null>();
-  const plain = new Set<number | null>();
-  let plainIsSafe = true;
+/** Goes on with the amount above: "+", "×12回", ",000", "より". "+送料230円" is an amount of its own. */
+const GOES_ON = /^(?:\+(?! ?送料)|[-×✕〜~,.]|X ?\d|\d[\d,]*$|より|から)/;
+
+/** The final price if the text leaves no other reading, otherwise null. */
+function findPrice(scope: readonly Fact[], mixed: boolean): Price | null {
+  const lines = joinPrices(scope);
+  if (lines.some((l) => !l.isTitle && !l.cut && FOREIGN_MONEY.test(l.text))) return null;
+
+  const found: Price[] = [];
+  let plainIsSafe = !mixed;
   for (const [i, line] of lines.entries()) {
     const { text } = line;
     if (line.isTitle) continue;
     if (line.cut) {
-      if (OTHER_AMOUNT.test(text) || CONVERTED.test(text)) plainIsSafe = false;
+      // A link such as "送料" may be the name of the amount beside it. The name of a shop is not.
+      if (NAMES_AN_AMOUNT.test(text) || /^送料/.test(text)) plainIsSafe = false;
+      continue;
+    }
+    if (line.image) {
+      if (MONEY.test(text) || OTHER_AMOUNT.test(text) || NAMES_AN_AMOUNT.test(text) || CONVERTED.test(text)) plainIsSafe = false;
       continue;
     }
     if (!MONEY.test(text)) {
-      if (OTHER_AMOUNT.test(text) || CONVERTED.test(text)) plainIsSafe = false;
+      if (!isKnown(line) && (OTHER_AMOUNT.test(text) || CONVERTED.test(text) || /\d/.test(text))) plainIsSafe = false;
       continue;
     }
+    // Next to an amount, anything not known may be its name or change what it means.
+    const before = lines[i - 1];
+    const after = lines[i + 1];
+    const isPlaced = before === undefined || isKnown(before) || MONEY.test(before.text);
     const final = LABELLED.exec(text) ?? SOLD_AT.exec(text);
-    if (final && isHarmless(text.slice(0, final.index)) && isHarmless(text.slice(final.index + final[0].length))) {
-      labelled.add(toPrice(final[1]!));
+    if (final && strip(text.slice(0, final.index)) === '' && strip(text.slice(final.index + final[0].length)) === '') {
+      const value = toPrice(final[1]!);
+      if (value === null || !isPlaced || (after && !after.isTitle && GOES_ON.test(after.text) && !(text.endsWith('円') && /^\d/.test(after.text)))) return null;
+      found.push({ value, isFinal: true, line });
       continue;
     }
     const whole = WHOLE_PRICE.exec(text)?.[1];
-    const before = lines[i - 1];
-    const after = lines[i + 1];
-    const named = before !== undefined && !before.isTitle && !MONEY.test(before.text) &&
+    const named = before !== undefined && !before.isTitle && !before.cut && !MONEY.test(before.text) &&
       (OTHER_AMOUNT.test(before.text) || (NAMES_AN_AMOUNT.test(before.text) && !PLAIN_PRICE_WORD.test(before.text)));
-    if (named || (OTHER_AMOUNT.test(text) && !HAS_FINAL_LABEL.test(text))) {
+    if (named || (OTHER_AMOUNT.test(text) && !LABELLED.test(text))) {
       // Known to be some other amount: no price, and no contradiction to a labelled one.
       plainIsSafe = false;
       continue;
     }
     // An amount that is not understood may be the price itself.
     if (whole === undefined) return null;
-    plain.add(toPrice(whole));
-    if (before && !maybeAbovePrice(before, title)) plainIsSafe = false;
-    if (after && !after.isTitle && (/^[,.]|^\d[\d,]*[,.]\d+$/.test(after.text) ||
-      (!MONEY.test(after.text) && NAMES_AN_AMOUNT.test(after.text) && !PLAIN_PRICE_WORD.test(after.text)))) plainIsSafe = false;
+    const value = toPrice(whole);
+    if (value === null) return null;
+    if (!isPlaced || (after && !after.isTitle && ((!isKnown(after) && !MONEY.test(after.text)) || GOES_ON.test(after.text)))) plainIsSafe = false;
+    found.push({ value, isFinal: false, line });
   }
-  const values = new Set([...labelled, ...plain]);
-  if (values.size !== 1 || (labelled.size === 0 && !plainIsSafe)) return null;
-  return [...values][0]!;
+  const best = found.find((p) => p.isFinal) ?? found[0];
+  return best && found.every((p) => p.value === best.value) && (best.isFinal || plainIsSafe) ? best : null;
 }
 
-/** What stands above a bare amount could be its name, so it must be something known. */
-const maybeAbovePrice = ({ text, isTitle }: PriceLine, title: string): boolean =>
-  isTitle || title.includes(text) || MONEY.test(text) || PLAIN_PRICE_WORD.test(text) || isSoldText(text) ||
-  isFurniture(text) || isAboutACard(text);
+/** Text that is understood and is not the name of an amount. */
+const isKnown = (line: Fact): boolean =>
+  line.isTitle || line.cut || line.image || line.heading || strip(line.text) === '' || PLAIN_PRICE_WORD.test(line.text) ||
+  /^(?:0|[1-9]\d{0,3})$/.test(line.text) || IS_END_LABEL.test(line.text) || readDates(line.text) !== null;
 
 // ---------- dates ----------
 
@@ -515,33 +595,73 @@ const DATE = new RegExp(
     '|(?<word>昨日|本日|今日)',
   'g',
 );
-const TIME = /^ ?(?:\([^)]\) ?)?(\d{1,2})(?::|時)(\d{2})/;
-const DATE_LABEL = new RegExp(
-  '(?<other>(?:終了予定|(?:セール|キャンペーン|クーポン|受付|販売|出品|開催|配信|募集|応募|予約|割引|特典|注文)の?(?:終了|期間|期限)|出品|更新|公開|登録|発売|発送|開始|お?届け?|到着|配送|受付|投稿|閲覧' +
-    '|質問|コメント|鑑定|購入|仕入|入荷|印刷|発行|販売|期限|締切|〆切|有効|予約|支払|入金|開催|クーポン|セール|キャンペーン)(?:日時|日)?|LISTED|UPDATED|POSTED|GRADED|RELEASED?|BOUGHT|PURCHASED|SHIPS?|SHIPPED|EXPIRES?|UNTIL)' +
-    '|(?<sold>(?:終了|落札|売却|成約|取引|決済)(?:日時|日)?|売れた日|(?<![A-Z])SOLD(?: ON)?(?![A-Z]))',
-  'g',
-);
-const SOLD_AFTER = /^(?: ?に| )?(?:落札|終了(?!予定)|売却|売れ|売り切れ)(?!.{0,8}\d)/;
-const OTHER_AFTER = /^ ?(?:[〜~]|(?:に|の|から|まで)? ?(?:出品|更新|公開|登録|発売|発送|開始|お?届|到着|終了予定|購入|仕入|入荷|鑑定|開催|締切|〆切|期限|まで|から|以内|以降)(?!.{0,8}\d))/;
+const TIME = /^ ?(?:\([^)]\) ?)?(\d{1,2})(?::|時)(\d{2})(?:分|:\d{2})?/;
 /** A date without a year that comes round again this soon is more likely that one than last year's. */
 const SOON_DAYS = 31;
 
-interface DateFact {
-  labelled: boolean;
-  /** "3 days ago": of what, only the sale itself can tell. */
-  relative: boolean;
-  date: TokyoDate;
-  approx: boolean;
+
+/** The whole text is a label of the day of the sale. "SOLD" is a badge, and labels nothing below it. */
+const IS_END_LABEL = /^(?:(?:終了|落札|売却|購入|成約)(?:日時?|時刻)|終了|SOLD ON|ENDED(?: ON)?) ?:?$/;
+const IS_OTHER_LABEL = /^(?:開始|出品)(?:日時?)?(?:しました)? ?:?$/;
+const BEFORE_DATE = /^(?:落札|SOLD) ?:?$/;
+const AFTER_DATE = /^ ?に? ?(?:終了|落札|売却|売れ|売り切れ)(?:されました|しました|ました|済み?)?$/;
+/** Ends or is over, but it is not the auction. */
+const CAMPAIGN = /セール|キャンペーン|クーポン|ポイント|イベント|割引|特典|還元|受付|募集/;
+
+type DateLabel = 'end' | 'other' | 'until' | null;
+interface DateText {
+  groups: Record<string, string | undefined>;
+  time: string | null;
+  label: DateLabel;
+  /** The label says that it was sold, and not only that it ended. */
+  sold: boolean;
 }
 
-function readDate(
-  g: Record<string, string | undefined>,
-  after: string,
-  now: Date,
-): { date: TokyoDate; approx: boolean } | null {
+/** The dates of a line that has nothing else in it that is not understood, otherwise null. */
+function readDates(text: string): DateText[] | null {
+  const dates: DateText[] = [];
+  const between: string[] = [];
+  let from = 0;
+  for (const m of text.matchAll(DATE)) {
+    between.push(text.slice(from, m.index));
+    from = m.index + m[0].length;
+    const time = TIME.exec(text.slice(from, from + 40));
+    if (time) from += time[0].length;
+    dates.push({ groups: m.groups ?? {}, time: time ? `${time[1]!.padStart(2, '0')}:${time[2]}` : null, label: null, sold: false });
+  }
+  if (dates.length === 0) return null;
+  between.push(text.slice(from));
+
+  const labelOf = (words: string, isAfter: boolean, isRelative: boolean): DateLabel | undefined => {
+    for (const w of [words.trim(), strip(words)]) {
+      if (IS_OTHER_LABEL.test(w)) return 'other';
+      if (isAfter && /^ ?まで$/.test(w)) return 'until';
+      // "SOLD 2019/05/01" is a badge and some date, but "SOLD 3 days ago" is one phrase.
+      if (isAfter ? AFTER_DATE.test(w) : IS_END_LABEL.test(w) || (BEFORE_DATE.test(w) && (isRelative || !/SOLD/.test(w)))) return 'end';
+      if (w === '') return null;
+    }
+    return undefined;
+  };
+  // Labels stand either all before their dates or all after them.
+  for (const isAfter of [false, true]) {
+    if (strip(isAfter ? between[0]! : between.at(-1)!) !== '') continue;
+    const labels = dates.map((d, i) => labelOf(between[isAfter ? i + 1 : i]!, isAfter, d.groups['sm'] === undefined && (d.groups['unit'] ?? d.groups['word']) !== undefined));
+    if (labels.some((l) => l === undefined) || (dates.length > 1 && labels.includes(null))) continue;
+    if (!isAfter && labels[0] === null && strip(between.at(-1)!) !== between.at(-1)!.trim()) continue;
+    return dates.map((d, i) => ({ ...d, label: labels[i]!, sold: labels[i] === 'end' && /落札|売|SOLD/.test(between[isAfter ? i + 1 : i]!) }));
+  }
+  return null;
+}
+
+type Day = { date: TokyoDate; approx: boolean } | 'to come' | 'maybe to come' | null;
+
+function toDay({ groups: g, time }: DateText, now: Date): Day {
   const today = toTokyoDate(now);
-  if (g['word']) return { date: g['word'] === '昨日' ? addDays(today, -1) : today, approx: true };
+  const isLater = time !== null && time > new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(11, 16);
+  if (g['word']) {
+    if (g['word'] === '昨日') return { date: addDays(today, -1), approx: true };
+    return isLater ? 'to come' : { date: today, approx: true };
+  }
   if (g['unit']) {
     const n = Number(g['n']);
     const unit = g['unit'];
@@ -550,93 +670,90 @@ function readDate(
     const ms = /^(?:秒|SECOND)/.test(unit) ? 1000 : /^(?:分|MINUTE)/.test(unit) ? 60_000 : 3_600_000;
     return { date: toTokyoDate(new Date(now.getTime() - n * ms)), approx: true };
   }
-
-  const time = TIME.exec(after);
-  const tokyoTime = new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(11, 16);
-  // A time that has not come yet belongs to an auction that is still running.
-  const toCome = (date: TokyoDate) =>
-    date > today || (date === today && time !== null && `${time[1]!.padStart(2, '0')}:${time[2]}` > tokyoTime);
   if (g['y']) {
     const date = makeDate(Number(g['y']), Number(g['m']), Number(g['d']));
-    return date === null || toCome(date) ? null : { date, approx: false };
+    if (date === null) return null;
+    return date > today || (date === today && isLater) ? 'to come' : { date, approx: false };
   }
   const month = Number(g['sm'] ?? g['km']);
   const day = Number(g['sd'] ?? g['kd']);
   const year = Number(today.slice(0, 4));
   for (const y of [year, year + 1]) {
     const next = makeDate(y, month, day);
-    if (next !== null && next > today && daysBetween(today, next) <= SOON_DAYS) return null;
+    if (next !== null && next > today && daysBetween(today, next) <= SOON_DAYS) return 'maybe to come';
   }
   // Eight years reach the previous 29 February even across 2100.
   for (let y = year; y >= year - 8; y--) {
     const date = makeDate(y, month, day);
     if (date === null || date > today) continue;
-    if (toCome(date)) return null;
+    if (date === today && isLater) return 'to come';
     // Without a year, a date half a year back is as likely to be one that is still to come.
     return { date, approx: daysBetween(date, today) > 180 };
   }
   return null;
 }
 
-function findDates(lines: readonly { text: string }[], now: Date): DateFact[] {
-  const found: DateFact[] = [];
-  let carried: string | null = null;
-  for (const { text } of lines) {
-    let from = 0;
-    for (const m of text.matchAll(DATE)) {
-      const g = m.groups ?? {};
-      const before = text.slice(from, m.index);
-      const end = m.index + m[0].length;
-      const rest = text.slice(end, end + 40);
-      const time = TIME.exec(rest)?.[0] ?? '';
-      const after = rest.slice(time.length).replace(/^\d*[分:]?\d*/, '');
-      const label = SOLD_AFTER.test(after) ? 'sold' : OTHER_AFTER.test(after) || /[〜~] ?$/.test(before) ? 'other'
-        : lastLabel(before, DATE_LABEL, 4) ?? (from === 0 && before.length <= 4 ? carried : null);
-      from = end;
+interface Days {
+  /** Of the sale, or of the end of the auction. */
+  exact: { date: TokyoDate; approx: boolean }[];
+  /** "3 days ago", which is an answer only if the item is known to be sold. */
+  relative: { date: TokyoDate; approx: boolean }[];
+  sold: boolean;
+  /** The end is still to come: for certain, or unless the date is one of last year's. */
+  toCome: boolean;
+  maybeToCome: boolean;
+}
+
+/** `last`: place of the last line of the page, which may have been selected only in part. */
+function findDays(lines: readonly Fact[], now: Date, last: number): Days {
+  const days: Days = { exact: [], relative: [], sold: false, toCome: false, maybeToCome: false };
+  for (const [i, line] of lines.entries()) {
+    if (line.isTitle || line.cut || line.image) continue;
+    const before = lines[i - 1];
+    const after = lines[i + 1];
+    if (before && !before.isTitle && !before.cut && CAMPAIGN.test(before.text) && !/\d/.test(before.text)) continue;
+    for (const d of readDates(line.text) ?? []) {
+      const isRelative = (d.groups['unit'] ?? d.groups['word']) !== undefined;
+      let { label } = d;
+      if (label === null) {
+        if (before && IS_END_LABEL.test(before.text)) {
+          const above = lines[i - 2];
+          // Of two labels in a row, nothing says which date belongs to which.
+          if (above && !above.isTitle && (IS_END_LABEL.test(above.text) || IS_OTHER_LABEL.test(above.text))) continue;
+          label = 'end';
+        } else if (!isRelative || !(before === undefined || (isKnown(before) || MONEY.test(before.text)) && !IS_OTHER_LABEL.test(before.text)) ||
+          !(after === undefined || isKnown(after) || MONEY.test(after.text))) continue;
+      }
       if (label === 'other') continue;
-      // "9/10" alone is as likely a score or a page number.
-      if (g['sm'] !== undefined && time === '' && label === null) continue;
-      if (g['word'] !== undefined && label === null) continue;
-      const read = readDate(g, rest, now);
-      if (!read) continue;
-      const relative = g['unit'] !== undefined || g['word'] !== undefined;
-      found.push({ labelled: label === 'sold', relative, date: read.date, approx: read.approx || label !== 'sold' });
+      if (line.at === last && /\d$/.test(line.text) && d.time === null) continue;
+      const day = toDay(d, now);
+      if (day === 'to come') days.toCome = true;
+      else if (day === 'maybe to come') days.maybeToCome = true;
+      if (day === null || typeof day === 'string' || label === 'until') continue;
+      days.sold ||= d.sold;
+      (isRelative ? days.relative : days.exact).push(day);
     }
-    const label = danglingLabel(text.slice(from), DATE_LABEL);
-    // Of two labels in a row, nothing says which date belongs to which.
-    if (from === 0 && carried !== null && label !== null) return [];
-    carried = label;
   }
-  return found;
+  return days;
 }
 
-function chooseDate(facts: readonly DateFact[]): { date: TokyoDate; approx: boolean } | null {
-  const labelled = facts.filter((f) => f.labelled);
-  const pool = labelled.length > 0 ? labelled : facts;
-  const first = pool[0];
-  if (!first || pool.some((f) => f.date !== first.date)) return null;
-  return { date: first.date, approx: pool.every((f) => f.approx) };
+function chooseDay(days: Days, sold: boolean): { date: TokyoDate; approx: boolean } | null {
+  const pool = days.exact.length > 0 ? days.exact : sold ? days.relative : [];
+  return pool.length > 0 && pool.every((d) => d.date === pool[0]!.date) ? pool[0]! : null;
 }
 
-// ---------- sold, or still for sale ----------
-
-const SOLD = new RegExp(
-  '(?<![A-Z])(?<!NOT )SOLD(?![A-Z])(?! ?(?:BY|SEPARATELY|AS)(?![A-Z]))|売り切れ(?!御免|ごめん|次第|必至|続出|間近|注意|前|のみ|る)|売切(?!御免|次第|必至)|売却済|販売済|取引済|成約済|売れ(?:ました|た(?!ら))' +
-    '|成約(?:価格|金額|額|日時?)?(?=[ :¥\\d)]|$|しま)|落札(?:され|し)ました' +
-    '|(?<!(?:今すぐ|未|即|を|の|平均|最高|最低|前回|過去|予想|予定|参考|類似) ?)落札(?:済み?|価格|金額|額|日時?)?(?=[ :¥\\d)]|$)',
-);
-const NOT_SOLD = /落札者(?:なし|はいません)|落札されません|未落札|^\d[\d,]*\+? SOLD$/;
-const isSoldText = (text: string): boolean => SOLD.test(text) && !NOT_SOLD.test(text);
+// ---------- still for sale ----------
 
 const ON_SALE = new RegExp(
-  '残り(?:時間)? ?:? ?\\d|あと ?\\d+ ?(?:日|時間|分|秒)|終了予定|今すぐ(?:落札|購入)|入札する|購入手続き|剩餘時間|(?:剩餘|剩下|還剩) ?\\d' +
-    '|(?<![A-Z])(?:\\d+ ?(?:D|DAYS?|H|HRS?|HOURS?|M|MINS?|MINUTES?)(?: \\d+ ?[HM])? LEFT|TIME LEFT|ENDS IN|ENDING (?:IN|SOON)|BUY (?:IT )?NOW|PLACE BID)(?![A-Z])' +
+  '残り?(?:時間)? ?:? ?約? ?\\d+ ?(?:日|時間|分|秒|D(?![A-Z]))|あと ?\\d+ ?(?:日|時間|分|秒)|終了まで|(?:まもなく|間もなく)終了|終了予定|今すぐ(?:落札|購入)|入札する|購入手続き|剩餘時間|(?:剩餘|剩下|還剩) ?\\d' +
+    '|(?<![A-Z])(?:\\d+ ?(?:D|DAYS?|H|HRS?|HOURS?|M|MINS?|MINUTES?)(?: \\d+ ?[HM])? (?:LEFT|TO GO)|TIME (?:LEFT|REMAINING)|ENDS (?:IN|ON|TODAY|TOMORROW|SOON|[A-Z]{3,9}\\.? ?\\d|\\d)|ENDING (?:IN|SOON)|BUY (?:IT )?NOW|PLACE BID)(?![A-Z])' +
     '|^[(\\[【]?(?:現在)?(?:出品中|販売中|公開中|オークション中|入札受付中|ON SALE|FOR SALE)[)\\]】]?$',
 );
 const CURRENT_PRICE = new RegExp(`(?:現在(?:の?価格|の?入札額)?|(?<![A-Z])CURRENT (?:BID|PRICE)) ?:? ?${YEN}`);
+const CANCELLED = /キャンセル(?:され|済|しま|になり|と?なりま)/;
 /** Joined in pairs, because "残り" and "3日" may be two lines. */
-const pairs = (lines: readonly { text: string }[]): string[] =>
-  lines.map(({ text }, i) => (text.length <= 12 && lines[i + 1] ? `${text} ${lines[i + 1]!.text}` : text));
+const pairs = (lines: readonly Fact[]): string[] =>
+  lines.filter((l) => !CAMPAIGN.test(l.text)).map(({ text }, i, all) => (text.length <= 12 && all[i + 1] ? `${text} ${all[i + 1]!.text}` : text));
 
 // ---------- titles ----------
 
@@ -695,21 +812,21 @@ const isLikeAPerson = (text: string): boolean =>
 const cleanAlt = (alt: string): string => tidy(alt).replace(/(?:の)?(?:商品)?(?:サムネイル|画像|写真|イメージ) ?\d*$/, '').trim();
 
 interface Title {
-  line: Line | null;
+  line: Entry | null;
   title: string;
 }
 
 const usable = (text: string): boolean =>
   !isFurniture(text) && !FILE_NAME.test(text) && !isShop(text) && !(PERSON.test(text) && !isAboutACard(text));
 
-function findTitle(item: Item): Title | null {
+function findTitle(item: { own: readonly Entry[]; alts: readonly string[] }): Title | null {
   const alts = item.alts.map(cleanAlt).filter((a) => a !== '' && usable(normalizeText(a)) && substance(normalizeText(a)) > 0);
   const altKeys = new Set(alts.map((a) => normalizeText(a)));
-  let best: { line: Line; score: number } | null = null;
+  let best: { line: Entry; score: number } | null = null;
   let unsure = 0;
   for (const line of item.own) {
     const { text } = line;
-    if (!line.inLink || line.cut || !usable(text)) continue;
+    if (line.image || !usable(text)) continue;
     const pictured = altKeys.has(text) && substance(text) >= 2;
     const about = isAboutACard(text);
     if (!pictured && !about) {
@@ -754,229 +871,150 @@ function findTitle(item: Item): Title | null {
 }
 
 /** Text outside the links could be a seller's name, so it must mention the card or its grading. */
-const isLooseTitle = (line: Line): boolean =>
-  !line.cut && usable(line.text) && !PERSON.test(line.text) && substance(line.text) >= 2 && isAboutACard(line.text) && !/検索|件中/.test(line.text);
+const isLooseTitle = (line: Entry): boolean =>
+  !line.cut && !line.image && usable(line.text) && !PERSON.test(line.text) && substance(line.text) >= 2 && isAboutACard(line.text) && !/検索|件中/.test(line.text);
 
-// ---------- which item the text between two items belongs to ----------
-
-type Side = 'after' | 'before' | 'unclear';
-const NEAR = 4;
-const MAX_GAP = 40;
-
-interface Placement {
-  side: Side;
-  /** The narrowest gap between two items: a gap at least this wide ends an item. */
-  boundary: number;
-  /** Gaps whose text certainly belongs to the item above, for `after`. */
-  certain: ReadonlySet<number>;
-}
-
-const sum = (list: readonly number[]): number => list.reduce((a, b) => a + b, 0);
-const max = (list: readonly number[]): number => list.reduce((a, b) => Math.max(a, b), 0);
-
-/**
- * Decides once per page and kind of value whether it is written after its item's link or before it.
- *
- * In a list, the way from one item to the next leads out of one element and into another, so it
- * crosses more breaks than the way between two parts of one item. A value nearer to the link above
- * than to the one below is therefore part of the item above, and the reverse. Where both are equally
- * far, as in "price, link, price, link" without elements around the pairs, nothing can tell.
- */
-function place({ items, gaps, exact }: Layout, tail: number, has: (line: Line) => boolean): Placement {
-  const certain = new Set<number>();
-  const beside: { gap: number; above: number }[] = [];
-  let lead = Infinity;
-  let trail = Infinity;
-  let narrowest = Infinity;
-  let tied = false;
-  /** A value that may belong to the item below or to a link to something else. */
-  let adrift = false;
-  let proven = false;
-  for (let g = 1; g < gaps.length - 1; g++) {
-    const { lines, endBreaks } = gaps[g]!;
-    // Text below a heading of another section belongs to no item, and a heading owns no text above it.
-    if (items[g - 1]!.section || items[g]!.section) continue;
-    const steps = [...lines.map((l) => l.breaks), endBreaks];
-    // Every way to the next item is wider than any inside one.
-    narrowest = Math.min(narrowest, max(steps));
-    const cut = lines.findIndex((l) => l.cut);
-    const isValue = (line: Line, i: number) => !line.cut && (cut < 0 || i < cut) && has(line);
-    const first = lines.findIndex(isValue);
-    if (first < 0) {
-      const from = lines.findLastIndex((l) => l.cut) + 1;
-      const at = cut < 0 ? -1 : lines.findIndex((l, i) => i >= from && has(l));
-      if (at >= 0 && max(steps.slice(0, at + 1)) > max(steps.slice(at + 1))) lead = Math.min(lead, max(steps.slice(0, at + 1)));
-      continue;
-    }
-    const last = lines.findLastIndex(isValue);
-    const above = steps.slice(0, first + 1);
-    const below = steps.slice(last + 1);
-    const toCut = cut < 0 ? Infinity : max(steps.slice(last + 1, cut + 1));
-    if (max(above) > max(below)) {
-      // With another link in between, it is more likely that link's than the next item's.
-      if (cut < 0) lead = Math.min(lead, max(above));
-      else adrift = true;
-    }
-    else if (max(above) === max(below)) tied ||= cut < 0;
-    else {
-      trail = Math.min(trail, max(below));
-      // However the lines in between are nested, the item below cannot be the nearer one.
-      if (exact && sum(above) < 2 * max(below) - sum(below)) proven = true;
-      if (max(above) <= toCut) certain.add(g);
-      else beside.push({ gap: g, above: max(above) });
-    }
-  }
-
-  // Text in front of an advertisement's link may be part of the advertisement. A link that nearly every
-  // item has, such as the one to its seller, is part of the item.
-  const valued = gaps.filter((gap, g) => g > 0 && !items[g - 1]!.section && beforeCut(gap.lines).some((l) => !l.cut && has(l)));
-  if (valued.filter((gap) => gap.lines.some((l) => l.cut)).length * 2 > valued.length) {
-    for (const { gap, above } of beside) if (above < trail) certain.add(gap);
-  }
-
-  const before = gaps[0]!;
-  const after = gaps.at(-1)!;
-  // "平均 25,000円" in the page's head is no item's price.
-  const start = before.lines.slice(-NEAR).findLastIndex((l) => !l.cut && has(l) && !OTHER_AMOUNT.test(l.text));
-  const atStart = start >= 0;
-  const beforeSteps = [...before.lines.slice(-NEAR).map((l) => l.breaks), before.endBreaks];
-  const end = beforeCut(after.lines.slice(0, tail)).findIndex((l) => !l.cut && has(l));
-  const atEnd = end >= 0;
-  const unclear: Placement = { side: 'unclear', boundary: 0, certain };
-
-  if (lead < Infinity && trail < Infinity) return unclear;
-  if (lead < Infinity) return atStart && !atEnd && !tied ? { side: 'before', boundary: lead, certain } : unclear;
-  if (trail < Infinity) return atStart && !atEnd && !proven ? unclear : { side: 'after', boundary: trail, certain };
-  if (tied || adrift) return unclear;
-  // No item in between to compare with. A value of the page's head must be farther away than the one below.
-  if (atStart && !(atEnd && max(after.lines.slice(0, end + 1).map((l) => l.breaks)) < max(beforeSteps.slice(start + 1)))) return unclear;
-  return { side: 'after', boundary: narrowest, certain };
-}
-
-/** The lines of gaps[i + 1] that belong to item i. */
-function linesAfter(items: readonly Item[], gaps: readonly Gap[], i: number, tail: number, { boundary, certain }: Placement): Line[] {
-  const { lines } = gaps[i + 1]!;
-  const isLast = i === items.length - 1;
-  // An advertisement in a box of its own says nothing about the item above.
-  const left = lines.slice(0, lines.findIndex((l) => l.cut) + 1).some((l) => l.breaks >= boundary);
-  if (!isLast && !items[i + 1]!.section) return certain.has(i + 1) ? beforeCut(lines).slice(0, MAX_GAP).filter((l) => !l.cut || !left) : [];
-  // The rest of the page follows, so the item ends where the others would.
-  const end = lines.findIndex((l) => l.breaks >= boundary);
-  return beforeCut(lines.slice(0, Math.min(end < 0 ? Infinity : end, isLast ? tail : MAX_GAP)));
-}
-
-/** The lines of gaps[i] that belong to item i. */
-function linesBefore(gaps: readonly Gap[], i: number, { boundary }: Placement, has: (line: Line) => boolean, labelled: boolean): Line[] {
-  const { lines, endBreaks } = gaps[i]!;
-  let from = lines.length;
-  let step = endBreaks;
-  while (from > 0 && step < boundary && lines.length - from < MAX_GAP) step = lines[--from]!.breaks;
-  const own = lines.slice(from);
-  // The selection starts with the value itself: its label may have been left out.
-  if (labelled && i === 0 && from === 0 && own[0] !== undefined && has(own[0])) return [];
-  if (own.some((l) => l.cut) || (i > 0 && lines.slice(0, from).some((l) => !l.cut && has(l)))) return [];
-  return own;
-}
 
 // ---------- reading ----------
 
-export function readPaste(tokens: readonly PasteToken[], options: { now: Date }): PasteResult {
-  const { now } = options;
-  const page = layOut(tokens);
-  const { items, gaps } = page;
-  if (!items.some((i) => i.listing)) {
-    const problem = !page.hasContent ? 'EMPTY' : page.sawUnknownSite && !page.sawKnownSite ? 'UNKNOWN_SITE' : 'NO_LINKS';
-    return { listings: [], unreadable: 0, onSale: 0, problem };
+/** A line of an item with what it is to its values. */
+interface Fact extends Entry {
+  isTitle: boolean;
+  /** Place of the first of the lines that were joined into this one. */
+  from: number;
+}
+
+/** A box with more lines than this is no card in a list. */
+const MAX_ITEM_LINES = 200;
+
+interface Reading {
+  key: string;
+  state: 'read' | 'untitled' | 'for sale';
+  listing: PastedListing;
+  /** Where an unlabelled price stands, if it is not in the link itself. */
+  side: 'before' | 'after' | null;
+}
+
+function readItem({ box, trust }: Frame, headings: readonly string[] | null, size: number, now: Date): Omit<Reading, 'key'> {
+  const { lines, mixed } = linesOf(box, headings);
+  const all = lines.map((l) => ({ ...l, text: l.text.replace(STRUCK_EDGE, '') })).filter((l) => l.text !== '');
+  const isLong = all.length > MAX_ITEM_LINES;
+  // The text below an only item is used if the selection did not end there: "link, price" may otherwise
+  // be the end of one item and the start of the next. Text above it may be the end of the one before.
+  const isWhole = !isLong && (trust === 'box' || (trust === 'alone' && box.end < size));
+  const start = trust === 'alone' ? (all.find((l) => l.inLink)?.at ?? size) : -1;
+  const isOwn = (l: Entry): boolean => l.inLink || (isWhole && (l.heading || l.at > start));
+
+  let title = findTitle({ own: all.filter((l) => l.inLink), alts: all.filter((l) => l.inLink && l.image).map((l) => l.raw) });
+  if (!title && isWhole) {
+    const line = all.find((l) => !l.inLink && isLooseTitle(l));
+    if (line) title = { line, title: cleanTitle(line.raw) };
   }
+  // The seller's own words in the title are not facts about this sale. The same title may be there twice.
+  const names = new Set([title?.line?.text, normalizeText(title?.title ?? '')]);
+  const facts = isLong ? [] : all.map((l): Fact => {
+    const about = l.image ? normalizeText(cleanAlt(l.raw)) : l.text;
+    return { ...l, from: l.at, isTitle: names.has(about) || (l.image && isAboutACard(about) && substance(about) >= 2) };
+  });
+  /** What may say something about this sale. */
+  const own = facts.filter((l) => isOwn(l) && !l.cut && !l.isTitle);
 
-  // The last item is followed by the rest of the page, so it gets no more lines than the others have.
-  let longest = 0;
-  for (const gap of gaps.slice(1, -1)) if (gap.lines.length <= MAX_GAP) longest = Math.max(longest, gap.lines.length);
-  const tail = items.length > 1 ? longest : 12;
+  const found = findPrice(facts, mixed);
+  // The first and the last line of the page may have been selected only in part.
+  const isTorn = found && (found.line.from === 0 || (found.line.at === size - 1 && !(found.isFinal && found.line.text.endsWith('円'))));
+  const price = found && !isTorn && isOwn(found.line) ? found : null;
+  const days = findDays(facts.filter(isOwn), now, size - 1);
 
-  const kinds = {
-    price: (l: Line) => MONEY.test(l.text) || l.text === '円' || FOREIGN_MONEY.test(l.text),
-    date: (l: Line) => findDates([l], now).length > 0,
-    sold: (l: Line) => isSoldText(l.text),
-    sale: (l: Line) => ON_SALE.test(l.text) || /^(?:残り(?:時間)?|あと|現在(?:の?価格)?) ?:?$/.test(l.text),
-    title: isLooseTitle,
-  };
-  type Kind = keyof typeof kinds;
-  const places = Object.fromEntries(
-    Object.entries(kinds).map(([kind, has]) => [kind, place(page, tail, has)]),
-  ) as Record<Kind, Placement>;
+  const isSold = price?.isFinal === true || days.sold || own.some((l) => IS_BADGE.test(l.text) || (WHOLE_PRICE.test(l.text) && HAS_BADGE.test(l.text)));
+  const isSelling = days.toCome || pairs(own).some((text) => ON_SALE.test(text));
+  const isCurrent = days.exact.length === 0 && pairs(own).some((text) => CURRENT_PRICE.test(text) && !/落札|売/.test(text));
+  // Said to be both sold and for sale, or cancelled: neither can be relied on.
+  const isClear = !(isSold && (isSelling || own.some((l) => CANCELLED.test(l.text))));
+  // An only item has no others to compare its box with, so it has to say itself that it was sold.
+  const isSure = isClear && (trust !== 'alone' || isSold);
+  const kept = price && (isSure || (isClear && price.line.inLink)) ? price : null;
+  const day = isSure ? chooseDay(days, isSold) : null;
 
-  const copies = new Map<string, PastedListing[]>();
-  const untitled = new Set<string>();
-  const forSale = new Set<string>();
-  items.forEach((item, i) => {
-    if (!item.listing) return;
-    const { platform, id } = item.listing;
-    const key = `${platform}:${id}`;
-    /** The item's lines in reading order. */
-    const linesOf = (kind: Kind): Line[] => {
-      const where = places[kind];
-      return where.side === 'after' ? [...item.own, ...linesAfter(items, gaps, i, tail, where)]
-        : where.side === 'before' ? [...linesBefore(gaps, i, where, kinds[kind], kind === 'price' || kind === 'date'), ...item.own]
-        : [...item.own];
-    };
-
-    let title = findTitle(item);
-    if (!title) {
-      const line = linesOf('title').find((l) => !l.inLink && isLooseTitle(l));
-      if (line) title = { line, title: cleanTitle(line.raw) };
-    }
-    // The seller's own words in the title are not facts about this sale. The same title may be there twice.
-    const own = title?.line?.text;
-    const facts = (kind: Kind): Line[] => linesOf(kind).filter((l) => !l.cut && l.text !== own);
-
-    const sold = facts('sold').some((l) => isSoldText(l.text)) ||
-      item.alts.some((a) => /^(?:SOLD(?: ?OUT)?|売り切れ|売切れ?)$/.test(normalizeText(a))) ||
-      (own !== undefined && /^[【[(]?(?:SOLD(?: ?OUT)?|売り切れ)(?![A-Z]|続出|御免|次第|必至)|(?<![A-Z])(?:SOLD(?: ?OUT)?|売り切れ)[\])】!]*$/.test(own));
-    const selling = pairs(facts('sale')).some((text) => ON_SALE.test(text));
-    const dates = findDates(facts('date'), now);
-    const hasEnded = dates.some((d) => d.labelled);
-    if (!sold && (selling || (!hasEnded && pairs(facts('price')).some((text) => CURRENT_PRICE.test(text))))) {
-      forSale.add(key);
-      return;
-    }
-    if (!title || title.title === '') {
-      untitled.add(key);
-      return;
-    }
-
-    // Said to be both sold and for sale: neither can be relied on.
-    const clear = !(sold && selling);
-    const scope = linesOf('price').map((l): PriceLine => ({
-      text: l.text.replaceAll(STRUCK, ' ').trim() === '' ? '' : l.text.replace(STRUCK_EDGE, ''), isTitle: l.text === own, cut: l.cut,
-    }));
-    const date = clear ? chooseDate(dates.filter((d) => sold || !d.relative)) : null;
-    const listing: PastedListing = {
+  const [platform, id] = box.who!.split(':') as [PastePlatform, string];
+  return {
+    state: !isSold && (isSelling || days.maybeToCome || isCurrent) ? 'for sale' : title?.title ? 'read' : 'untitled',
+    listing: {
       platformId: platform,
       listingId: id,
       url: listingUrl(platform, id),
-      title: title.title,
-      priceJpy: clear ? findPrice(scope, normalizeText(title.title)) : null,
-      soldOn: date?.date ?? null,
-      soldOnApprox: date?.approx ?? false,
-      soldStated: sold && clear,
-    };
-    copies.set(key, [...(copies.get(key) ?? []), listing]);
+      title: title?.title ?? '',
+      priceJpy: kept?.value ?? null,
+      soldOn: day?.date ?? null,
+      soldOnApprox: day?.approx ?? false,
+      soldStated: isSold && isClear,
+    },
+    side: !kept || kept.isFinal || kept.line.inLink ? null
+      : facts.findIndex((l) => l.at === kept.line.at) < facts.findIndex((l) => l.inLink) ? 'before' : 'after',
+  };
+}
+
+export function readPaste(tokens: readonly PasteToken[], options: { now: Date }): PasteResult {
+  const page = buildPage(tokens);
+  findOwners(page);
+  const links = page.boxes.flatMap((b) => b.link ?? []);
+  if (!links.some((l) => l.kind === 'listing')) {
+    const isKnown = links.some((l) => (l.kind === 'foreign' ? l.product !== null : l.kind === 'other' && l.site === 'known'));
+    const isUnknown = links.some((l) => (l.kind === 'foreign' ? l.product === null : l.kind === 'other' && l.site === 'unknown'));
+    const problem = page.size === 0 && links.length === 0 ? 'EMPTY' : isUnknown && !isKnown ? 'UNKNOWN_SITE' : 'NO_LINKS';
+    return { listings: [], unreadable: 0, onSale: 0, onSaleListings: [], problem };
+  }
+
+  const headingsOf = headingFinder();
+  const readings = findFrames(page).map((frame): Reading => {
+    let { trust } = frame;
+    let headings: string[] | null = null;
+    if (isRow(frame.box)) {
+      headings = headingsOf(frame.box);
+      // An amount in a column without a name could be anything.
+      if (headings?.length !== frame.box.children.length) [headings, trust] = [null, 'links'];
+    }
+    return { key: frame.box.who!, ...readItem({ box: frame.box, trust }, headings, page.size, options.now) };
   });
 
-  const listings: PastedListing[] = [];
-  for (const [key, seen] of copies) {
-    const listing = mergeListings(seen);
-    // Another copy on the page says that it is still for sale.
-    if (listing.soldStated || !forSale.has(key)) {
-      listings.push(listing);
-      forSale.delete(key);
+  // A price above its link is the way this page is written, or the text of something else.
+  const count = (side: Reading['side']): number => new Set(readings.filter((r) => r.side === side).map((r) => r.key)).size;
+  const [before, after] = [count('before'), count('after')];
+  const isUsual = (side: Reading['side']): boolean => side === null || (side === 'before' ? before > Math.max(after, 1) : after > before);
+
+  const copies = new Map<string, PastedListing[]>();
+  const forSale = new Map<string, PastedListing>();
+  const untitled = new Set<string>();
+  // The copy that names the card goes first: another may have only a picture.
+  const named = (r: Reading): number => (isAboutACard(normalizeText(r.listing.title)) && substance(normalizeText(r.listing.title)) >= 2 ? 0 : 1);
+  for (const { key, state, listing, side } of readings.toSorted((a, b) => named(a) - named(b))) {
+    if (state === 'for sale') forSale.set(key, listing);
+    else if (state === 'untitled') untitled.add(key);
+    else {
+      const seen = copies.get(key) ?? [];
+      seen.push(isUsual(side) ? listing : { ...listing, priceJpy: null });
+      copies.set(key, seen);
     }
   }
-  let unreadable = 0;
-  for (const key of untitled) if (!copies.has(key) && !forSale.has(key)) unreadable++;
-  return { listings, unreadable, onSale: forSale.size, problem: null };
+
+  const listings: PastedListing[] = [];
+  for (const key of new Set(readings.map((r) => r.key))) {
+    const seen = copies.get(key);
+    if (!seen) continue;
+    const listing = mergeListings(seen);
+    // Another copy on the page says that it is still for sale.
+    if (!listing.soldStated && forSale.has(key)) continue;
+    listings.push(listing);
+    forSale.delete(key);
+  }
+  return {
+    listings,
+    unreadable: [...untitled].filter((key) => !copies.has(key) && !forSale.has(key)).length,
+    onSale: forSale.size,
+    onSaleListings: [...forSale.values()].map(({ platformId, listingId }) => ({ platformId, listingId })),
+    problem: null,
+  };
 }
+
 
 /**
  * All copies of one item, from one page or several. A copy that says the item was sold outranks the

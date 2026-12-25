@@ -95,6 +95,7 @@ describe('doubtful suggestions', () => {
   const sure = [
     '遊戯王 霧灯書庫の番人 レリーフ PSA10', '霧灯書庫の番人PSA10', '【美品】遊戯王霧灯書庫の番人レリーフPSA10', '霧灯書庫の番人・レリーフ PSA10', '霧灯書庫の番人 霧燈書庫守衛 PSA10',
     'DEMO2-JP001 PSA10', '霧灯書庫の番人 DEMO2-JP001 PSA10', '苔岩の配達亀 ホロ PSA10', '苔岩の配達亀 ホログラ PSA10', 'ウルトラ綿毛 PSA10', '占い猫 PSA10',
+    ...['パラ傷なし', 'スーパー美品', 'ホロ傷なし', 'パラ線傷なし', 'ホロ面キズなし', 'ウルトラ美品', 'ミレニアム'].map((w) => `霧灯書庫の番人 ${w} PSA10`),
   ];
   for (const title of sure) it(`not ${title}`, () => assert.equal(cards(title).doubtful, false));
   const doubtful = [
@@ -102,6 +103,9 @@ describe('doubtful suggestions', () => {
     '霧灯書庫の番人 ホロ PSA10', '霧灯書庫の番人 ホログラ PSA10', '霧灯書庫の番人 シク PSA10', '霧灯書庫の番人 ウルトラ PSA10', '霧灯書庫の番人 UR PSA10', '苔岩の配達亀 アルティ PSA10', 'DEMO2-JP001 ホロ PSA10',
     '霧灯書庫の番人 紙凧の風車騎士 PSA10', 'DEMO2-JP001 DEMO2-JP002 PSA10', '霧灯書庫の番人 DEMO2-JP002 PSA10', '霧灯書庫の番人 DEMO9-JP999 PSA10', 'カイジ PSA10',
   ];
+  doubtful.push(...[
+    '25th', 'QC', 'クォーターセンチュリー', 'クオーターセンチュリー', 'プレミアムゴールド', 'ミレニアムレア', 'ステンレス', 'オーバーフレーム', 'GMR', 'パラ', 'スーパー', 'ホロ 傷あり スーレア',
+  ].map((w) => `霧灯書庫の番人 ${w} PSA10`));
   for (const title of doubtful) {
     it(title, () => {
       const s = cards(title);
@@ -130,7 +134,7 @@ describe('the name check of an accepted title', () => {
   const fine = [
     '霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10', 'レリーフ DEMO2-JP001 PSA10', '司書さん レリーフ DEMO2-JP001 PSA10', '霧燈書庫守衛 レリーフ DEMO2-JP001 PSA10',
     'KEEPER OF THE LAMP LIBRARY 霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10', '霧灯書庫の番人 レリーフ DEMO4-JP001 PSA10', '霧灯書庫の番人 ホログラフィック DEMO2-JP001 PSA10',
-    '霧灯書庫の番人長 レリーフ DEMO2-JP003 PSA10', '橘 レリーフ DEMO2-JP006 PSA10', '見知らぬ名前 レリーフ DEMO2-JP002 PSA10',
+    '霧灯書庫の番人長 レリーフ DEMO2-JP003 PSA10', '橘 レリーフ DEMO2-JP006 PSA10', '霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10 パラ傷なし', 'ホロ傷なし 霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10', '霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10 スーパー美品', '見知らぬ名前 レリーフ DEMO2-JP002 PSA10',
   ];
   for (const title of fine) it(title, () => assert.equal(check(title).verdict, 'accepted'));
   const wrong: [string, string][] = [
@@ -139,6 +143,7 @@ describe('the name check of an accepted title', () => {
     ['霧灯書庫の番人 レリーフ DEMO2-JP003 PSA10', 'CARD_NAME_MISMATCH'],
     ['霧灯書庫の番人 紙凧の風車騎士 レリーフ DEMO2-JP002 PSA10', 'MULTIPLE_CARD_NAMES'],
     ['紙凧の風車騎士 ホロ レリーフ DEMO2-JP002 PSA10', 'RARITY_MISMATCH'],
+    ...['25th', 'QC', 'クォーターセンチュリー', 'プレミアムゴールド', 'ミレニアムレア', 'ステンレス', 'オーバーフレーム', 'GMR'].map((w): [string, string] => [`紙凧の風車騎士 ${w} レリーフ DEMO2-JP002 PSA10`, 'RARITY_MISMATCH']),
     ['紙凧の風車騎士 スーレア レリーフ DEMO2-JP002 PSA10', 'RARITY_MISMATCH'],
   ];
   for (const [title, reason] of wrong) {

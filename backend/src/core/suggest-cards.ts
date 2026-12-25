@@ -204,7 +204,9 @@ const RARITY_HINTS: Readonly<Record<Rarity, RegExp>> = {
   holographic: /(?<![ァ-ヶ])ホロ(?:グラ|\s?レア|(?![ァ-ヶ]))|ゴースト|雷射|HOLO|GHOST|(?<![A-Z0-9-])(?:HR|GR)(?![A-Z0-9-])/,
 };
 const UNTRACKED_HINT =
-  /ウルトラ|(?<![ァ-ヶ])(?:ウル)?シク(?![ァ-ヶ])|シークレット|スーパー|(?<![ァ-ヶ])(?:スー|ノー)レア|ノーマル|パラ(?:レル|(?![ァ-ヶ]))|ゴールド\s?レア|コレクターズ|プリズマ|エクストラ\s?シク|亮面|金亮|銀亮|金閃|半鑽|ULTRA|SECRET|SUPER|PARALLEL|(?<![A-Z0-9-])(?:UR|SR|SE|SCR|SER|NR|CR|QCSE|20TH)(?![A-Z0-9-])/;
+  /ウルトラ|(?<![ァ-ヶ])(?:ウル)?シク(?![ァ-ヶ])|シークレット|スーパー|(?<![ァ-ヶ])(?:スー|ノー)レア|ノーマル|パラ(?:レル|(?![ァ-ヶ]))|(?:プレミアム\s?)?ゴールド\s?レア|プレミアム\s?ゴールド|ミレニアム\s?レア|KC\s?レア|グランドマスター|ステンレス|オーバー\s?フレーム|ク[ォオ]ーター\s?センチュリー|コレクターズ|プリズマ|エクストラ\s?シク|亮面|金亮|銀亮|金閃|半鑽|ULTRA|SECRET|SUPER|PARALLEL|(?<![A-Z0-9-])(?:UR|SR|SE|SCR|SER|PSER|NR|CR|GMR|PGR|QC|QCSE|QCSR|20TH|25TH)(?![A-Z0-9-])/;
+/** "パラ傷なし", "スーパー美品": the condition of the card, not its rarity. */
+const CONDITION = /(?:パラ(?:レル)?|ホロ|スーパー|ウルトラ)\s?(?:(?:面|部分?)?の?(?:線?(?:傷|キズ|きず|スレ|擦れ|欠け|剥(?:が|げ))|ハゲ)|(?:極|超|完)?美品|美しい|綺麗|きれい|キレイ)/g;
 const SHORT_NAME = 3;
 
 /** Whether the title hints at a rarity that one of the candidates does not have. */
@@ -217,6 +219,7 @@ function hintsAtOtherRarity(title: string, cards: readonly NamedCard[]): boolean
       if (own.length > SHORT_NAME) text = text.replaceAll(own, ' ');
     }
   }
+  text = text.replace(CONDITION, ' ');
   return UNTRACKED_HINT.test(text) ||
     cards.some((c) => RARITY_HINTS[c.rarity === 'relief' ? 'holographic' : 'relief'].test(text));
 }

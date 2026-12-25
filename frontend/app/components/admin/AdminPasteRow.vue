@@ -29,6 +29,7 @@ const link = computed(() => safeUrl(props.row.listing.url))
 const reasons = computed(() => (props.row.check?.reasons ?? []).map((r) => REASON_TEXT[r] ?? r))
 const fate = computed(() => ({ sale: '收錄', review: '待審', dismiss: '略過', leave: '不送出' })[fateOf(props.row)])
 const clashes = computed(() => [
+  props.row.forSale && '後來貼的頁顯示這件還在賣，所以沒有勾選。確定賣掉了再勾。',
   props.row.clash.price && priceOf(props.row) === null && '兩次貼的價格不同，請填正確的',
   props.row.clash.date && !props.row.soldOn && '兩次貼的日期不同，請填正確的',
 ].filter(Boolean) as string[])

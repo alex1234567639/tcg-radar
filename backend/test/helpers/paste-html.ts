@@ -14,7 +14,10 @@ export function html(source: string, edges = true): PasteToken[] {
       tokens.push(close ? { type: 'endlink' } : { type: 'link', href: /href="([^"]*)"/.exec(attributes)?.[1] ?? '' });
     } else if (tag === 'img') tokens.push({ type: 'image', alt: /alt="([^"]*)"/.exec(attributes)?.[1] ?? '' });
     else if (tag === 's' || tag === 'del') struck = !close;
-    else if (BLOCK.test(tag)) tokens.push(edges ? { type: 'break', edge: tag === 'br' ? 'point' : close ? 'close' : 'open' } : { type: 'break' });
+    else if (BLOCK.test(tag)) {
+      if (!edges) tokens.push({ type: 'break' });
+      else tokens.push({ type: 'break', edge: tag === 'br' ? 'point' : close ? 'close' : 'open', ...(/^t[dh]$/.test(tag) ? { cell: true } : null) });
+    }
   }
   return tokens;
 }

@@ -3,8 +3,7 @@ import { test } from 'node:test'
 import {
   addPaste, applyCheck, dateError, dropPage, emptyPasteDraft, fateOf, giveSoldWord, groupOf, isClashed, isDoubtful, needsWork, undated, unsaidOf, MAX_PASTE_ROWS, needsSoldWord, newGround,
   pasteTokens, pasteTotals, plainTextKind, previewBody, recordBody, rowErrors, setCard, setChoice, setDate, setGrade, shareDate, titleNumber,
-  type PasteNode,
-} from '../app/composables/useAdminPaste.ts'
+  type PasteNode, priceOf } from '../app/composables/useAdminPaste.ts'
 import { formatSoldOn } from '../app/composables/useAdminForm.ts'
 import { importName } from '../app/composables/useAdminText.ts'
 import type { CardSummary, PastePreviewItem } from '../app/types/api.ts'
@@ -23,7 +22,7 @@ const answer = (change: Partial<PastePreviewItem> = {}): PastePreviewItem => ({
   state: 'new', existingId: null, verdict: 'needs_review', reasons: ['CARD_NUMBER_NOT_FOUND'], grade: 'PSA-10', cardId: null, candidates: [card('1')], matchedBy: 'name', doubtful: false, ...change,
 })
 const ACCEPTED = answer({ verdict: 'accepted', reasons: [], cardId: '1', matchedBy: 'number' })
-const paste = (...listings: PastedListing[]) => ({ listings, unreadable: 0, onSale: 0, problem: null })
+const paste = (...listings: PastedListing[]) => ({ listings, unreadable: 0, onSale: 0, onSaleListings: [], problem: null })
 function rowsOf(...answers: PastePreviewItem[]) {
   const draft = emptyPasteDraft()
   addPaste(draft, paste(...answers.map((_, i) => listing(`m${i}`))))
@@ -239,4 +238,29 @@ test('a skipped row asks for nothing: today stands in for the day, and without a
   assert.equal(undated(draft.rows).length, 0)
   assert.deepEqual(pasteTotals(draft.rows), { sale: 0, review: 0, dismiss: 2, leave: 1 })
   assert.deepEqual(recordBody(draft.rows, TODAY).body.dismissed.map((r) => [r.listingId, r.soldOn, r.soldOnApprox]), [['m1', TODAY, true], ['m3', '2026-12-01', false]])
+})
+
+test('a price the owner typed is not replaced by a later paste', () => {
+  const draft = emptyPasteDraft()
+  addPaste(draft, paste(listing('m1', { priceJpy: null })))
+  draft.rows[0]!.price = '9,000'
+  addPaste(draft, paste(listing('m1', { priceJpy: 25000 }), listing('m2')))
+  assert.equal(priceOf(draft.rows[0]!), 9000)
+})
+
+test('a row that a later paste shows as still for sale is unticked and says so', () => {
+  const draft = emptyPasteDraft()
+  addPaste(draft, paste(listing('m1'), listing('m2')))
+  draft.rows.forEach((r) => applyCheck(r, ACCEPTED))
+  addPaste(draft, { ...paste(), onSale: 1, onSaleListings: [{ platformId: 'mercari', listingId: 'm1' }] })
+  assert.deepEqual(draft.rows.map((r) => [r.choice, r.forSale]), [['leave', true], ['sale', false]])
+  applyCheck(draft.rows[0]!, ACCEPTED)
+  assert.equal(draft.rows[0]!.choice, 'leave')
+})
+
+test('table cells are marked, and hidden text is left out', () => {
+  const page = el('tr', {}, el('td', {}, text('1')), el('div', { style: 'display:none' }, text('¥9')), el('span', { style: 'color:red;visibility: hidden' }, text('¥8')))
+  assert.deepEqual(pasteTokens(page), [
+    { type: 'break', edge: 'open' }, { type: 'break', edge: 'open', cell: true }, { type: 'text', text: '1' }, { type: 'break', edge: 'close', cell: true }, { type: 'break', edge: 'close' },
+  ])
 })

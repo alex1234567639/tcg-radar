@@ -14,6 +14,8 @@ const one = (source: string): PastedListing => {
   assert.equal(listings.length, 1, JSON.stringify(listings));
   return listings[0]!;
 };
+/** An item among others: the box of an only item is not trusted as readily. */
+const among = (item: string, other = `<a href="${M}m999">極光の毛糸大蛇</a>`) => `<ul><li>${item}</li><li>${other}</li></ul><footer>© Example</footer>`;
 const brief = (source: string) => read(source).listings.map((l) => [l.listingId, l.title, l.priceJpy, l.soldOn]);
 
 const M = 'https://jp.mercari.com/item/';
@@ -79,6 +81,7 @@ describe('Mercari', () => {
       ],
       unreadable: 0,
       onSale: 0,
+      onSaleListings: [],
       problem: null,
     });
   });
@@ -102,7 +105,7 @@ describe('Mercari', () => {
     assert.deepEqual(r.listings.map((l) => l.listingId), ['m2']);
   });
   it('does not join a like count to the price', () => {
-    const like = (inner: string) => one(`<a href="${M}m1"><div>占い猫 PSA10</div>${inner}</a>`).priceJpy;
+    const like = (inner: string) => one(`<a href="${M}m1"><div>占い猫 PSA10</div>${inner}</a><p>次へ</p>`).priceJpy;
     assert.equal(like('<div>3</div><div><span>5,000</span><span>円</span></div>'), 5000);
     assert.equal(like('<span>3</span><span>5,000</span><span>円</span>'), null);
   });
@@ -129,14 +132,22 @@ describe('Yahoo! Auctions', () => {
     assert.deepEqual(listings.map((l) => l.soldOnApprox), [false, true]);
   });
   it('reads a table', () => {
-    const tr = (id: string, t: string, p: string, d: string) => `<tr><td><a href="${Y}${id}">${t}</a></td><td>${p}円</td><td>${d}</td></tr>`;
-    assert.deepEqual(brief(`<table>${tr('a1', '占い猫 PSA10', '3,000', '2026/12/20')}${tr('a2', '時計竜 PSA9', '4,000', '2026/12/21')}</table>`), [
-      ['a1', '占い猫 PSA10', 3000, '2026-12-20'], ['a2', '時計竜 PSA9', 4000, '2026-12-21'],
-    ]);
+    const tr = (id: string, t: string, p: string, d: string) => `<tr><td><a href="${Y}${id}">${t}</a></td><td>${p}円</td><td>1円</td><td>3</td><td>${d}</td></tr>`;
+    const rows = `${tr('a1', '占い猫 PSA10', '3,000', '2026/12/20')}${tr('a2', '時計竜 PSA9', '4,000', '2026/12/21 21:00')}`;
+    const head = (...names: string[]) => `<tr>${names.map((n) => `<th>${n}</th>`).join('')}</tr>`;
+    const read3 = (source: string) => brief(source).map((l) => l.slice(2));
+    const both = [[3000, '2026-12-20'], [4000, '2026-12-21']];
+    const names = ['商品名', '落札価格', '開始価格', '入札', '終了日時'];
+    assert.deepEqual(read3(`<table>${head(...names)}${rows}</table>`), both);
+    assert.deepEqual(read3(`<table><thead>${head(...names)}</thead><tbody>${rows}</tbody></table>`), both);
+    // The columns decide, not the order.
+    assert.deepEqual(read3(`<table>${head('商品名', '開始価格', '落札価格', '入札', '出品日')}${rows}</table>`), [[1, null], [1, null]]);
+    // Without a heading for every column an amount could be anything.
+    for (const top of ['', head(...names.slice(1)), head('並び替え', 'a', 'b', 'c', 'd')]) assert.deepEqual(read3(`<table>${top}${rows}</table>`), [[null, null], [null, null]]);
   });
   it('leaves out a running auction', () => {
-    const r = read(row('x1', '占い猫 PSA10', '<span>現在</span><span>1,000円</span><span>即決</span><span>5,000円</span><button>今すぐ落札</button><div>残り 3日</div>'));
-    assert.deepEqual([r.listings, r.onSale], [[], 1]);
+    const r = read(row('x2', '時計竜 PSA10', '落札 5,000円') + row('x1', '占い猫 PSA10', '<span>現在</span><span>1,000円</span><span>即決</span><span>5,000円</span><button>今すぐ落札</button><div>残り 3日</div>'));
+    assert.deepEqual([r.listings.map((l) => l.listingId), r.onSale, r.onSaleListings], [['x2'], 1, [{ platformId: 'yahoo_auction', listingId: 'x1' }]]);
   });
   it('keeps the text of a flea-market item apart', () => {
     assert.deepEqual(brief(`<ul>${row('x1', '占い猫 PSA10', '落札 1,000円')}
@@ -153,8 +164,8 @@ describe('SNKRDUNK', () => {
       <ul><li><a href="${S}77/used/1001"><img alt="PSA10"><p>PSA10</p><p>星砂の時計竜 TDGS-JP999</p><p>¥88,000</p><p>SOLD</p></a><a href="${S}77">商品を見る</a><p>12月20日</p></li>
       <li><a href="${S}77/used/1002"><p>星砂の時計竜 TDGS-JP999</p><p>¥70,000</p><p>PSA9</p></a><a href="${S}77">商品を見る</a><p>2日前</p></li></ul>`);
     assert.deepEqual(r.listings.map((l) => [l.listingId, l.title, l.priceJpy, l.soldOn, l.soldOnApprox, l.soldStated]), [
-      ['77-1001', '星砂の時計竜 TDGS-JP999', 88000, '2026-12-20', true, true],
-      // "2 days ago" may be when it was offered.
+      ['77-1001', '星砂の時計竜 TDGS-JP999', 88000, null, false, true],
+      // Nothing says what "12月20日" and "2 days ago" are the dates of.
       ['77-1002', '星砂の時計竜 TDGS-JP999', 70000, null, false, false],
     ]);
   });
@@ -164,8 +175,8 @@ describe('text between two items', () => {
   const page = (items: string[]) => `<ul>${items.map((i) => `<li><div>${i}</div></li>`).join('')}</ul>`;
   const a = `<a href="${M}m1">占い猫 PSA10</a>`;
   const b = `<a href="${M}m2">時計竜 PSA9</a>`;
-  it('belongs to the item above by default', () => {
-    assert.deepEqual(brief(page([`${a}<p>¥1,000</p>`, `${b}<p>¥2,000</p>`])).map((l) => l[2]), [1000, 2000]);
+  it('belongs to the item whose box it is in', () => {
+    assert.deepEqual(brief(page([`${a}<p>¥1,000</p>`, `${b}<p>¥2,000</p>`]) + '<p>次へ</p>').map((l) => l[2]), [1000, 2000]);
     assert.deepEqual(brief(page([`${a}<p>¥1,000</p>`, b])).map((l) => l[2]), [1000, null]);
   });
   it('belongs to the item below when the page is written that way', () => {
@@ -174,15 +185,17 @@ describe('text between two items', () => {
   it('is not guessed when the selection was cut at both ends', () => {
     assert.deepEqual(brief(`<p>¥500</p>${a}<p>¥1,000</p>${b}`).map((l) => l[2]), [null, null]);
     assert.deepEqual(brief(page([a, `<p>¥2,000</p>${b}`])).map((l) => l[2]), [null, null]);
+    // The end of the last amount may be missing.
+    assert.deepEqual(brief(page([`${a}<p>¥1,000</p>`, `${b}<p>¥2</p>`])).map((l) => l[2]), [1000, null]);
   });
   it('uses a title beside an empty link only if it is about a card', () => {
-    assert.equal(one(page([`<a href="${M}m1"></a><p>占い猫のカード PSA10</p><p>¥1,000</p><p>なまえの長い出品者さん</p>`])).title, '占い猫のカード PSA10');
+    assert.equal(read(page([`<a href="${M}m1"></a><p>占い猫のカード PSA10</p><p>¥1,000</p><p>なまえの長い出品者さん</p>`, b])).listings[0]!.title, '占い猫のカード PSA10');
     assert.equal(read(page([`<a href="${M}m1"></a><p>なまえの長い出品者さん</p>`])).unreadable, 1);
   });
 });
 
 describe('prices', () => {
-  const price = (rest: string) => one(`<div><a href="${M}m1">占い猫 PSA10</a><div>${rest}</div></div>`).priceJpy;
+  const price = (rest: string) => read(among(`<a href="${M}m1">占い猫 PSA10</a><div>${rest}</div>`)).listings[0]!.priceJpy;
   const cases: [string, number | null][] = [
     ['¥1,234', 1234], ['￥1234', 1234], ['１，２３４円', 1234], ['1,234 円(税込)', 1234], ['¥<br>1,234', 1234], ['1,234<br>円', 1234],
     ['¥1,234 送料 ¥800', null], ['送料込み 1,234円', null], ['送料<br>800円<br>落札価格<br>1,234円', 1234],
@@ -196,15 +209,17 @@ describe('prices', () => {
 
 describe('dates', () => {
   const date = (rest: string, at = now) => {
-    const l = readPaste(html(`<div><a href="${M}m1">占い猫 PSA10 2020年1月1日購入</a><div>${rest}</div></div>`), { now: at }).listings[0]!;
+    const l = readPaste(html(among(`<a href="${M}m1">占い猫 PSA10 2020年1月1日購入</a><div>${rest}</div>`)), { now: at }).listings[0]!;
+    if (l.listingId !== 'm1') return 'for sale';
     return l.soldOn === null ? null : `${l.soldOnApprox ? '~' : ''}${l.soldOn}`;
   };
   const cases: [string, string | null][] = [
     ['終了 2026/12/24 21:35', '2026-12-24'], ['終了日時:2026年12月24日(木) 21時35分', '2026-12-24'], ['落札日<br>2026.12.24', '2026-12-24'],
     ['12/24 21:35 終了', '2026-12-24'], ['開始 12/17 21:35 終了 12/24 21:35', '2026-12-24'], ['12/17 開始 12/24 終了', '2026-12-24'],
-    ['終了 12/25 14:59', '2026-12-25'], ['終了 12/25 15:01', null], ['終了 12/26 10:00', null],
-    ['12/24 21:35', '~2026-12-24'], ['12月24日', '~2026-12-24'], ['2026-12-24', '~2026-12-24'], ['12/24', null], ['9/10', null],
-    ['終了 2026/12/26', null], ['終了 2026/02/30', null], ['終了 13/40', null],
+    ['終了 12/25 14:59', '2026-12-25'], ['終了 12/25 15:01', 'for sale'], ['終了 12/26 10:00', 'for sale'],
+    // Nothing says what these are the dates of.
+    ['12/24 21:35', null], ['12月24日', null], ['2026-12-24', null], ['12/24', null], ['9/10', null],
+    ['終了 2026/12/26', 'for sale'], ['終了 2026/02/30', null], ['終了 13/40', null],
     ['3時間前', null], ['3時間前に売れました', '~2026-12-25'], ['14時間前に落札', '~2026-12-25'], ['15時間前に落札', '~2026-12-25'],
     ['2日前', null], ['2日前に落札', '~2026-12-23'], ['1週間前', null], ['昨日', null], ['昨日 落札', '~2026-12-24'], ['落札 昨日', '~2026-12-24'],
     ['1か月前', null], ['2ヶ月前', null], ['1年前', null], ['2日前に更新', null], ['出品日 12/20 10:00', null], ['2日前後で発送', null],
@@ -253,6 +268,17 @@ describe('large and hostile input', () => {
   it('100,000 items', () => timed(Array.from({ length: 100_000 }, (_, i): PasteToken[] => [
     { type: 'link', href: `/item/m${i}` }, { type: 'text', text: '占い猫 PSA10' }, { type: 'endlink' }, { type: 'text', text: '¥1' }, { type: 'break' },
   ]).flat()));
+  const open: PasteToken = { type: 'break', edge: 'open' };
+  const close: PasteToken = { type: 'break', edge: 'close' };
+  it('100,000 rows of a table', () => timed(Array.from({ length: 100_000 }, (_, i): PasteToken[] => [
+    open, { ...open, cell: true }, { type: 'link', href: `/item/m${i}` }, { type: 'text', text: '占い猫 PSA10' }, { type: 'endlink' }, { ...close, cell: true },
+    { ...open, cell: true }, { type: 'text', text: '1円' }, { ...close, cell: true }, close,
+  ]).flat()));
+  it('200,000 boxes in one another, with an item in each', () => timed([
+    ...Array.from({ length: 200_000 }, (_, i): PasteToken[] => [open, { type: 'link', href: `/item/m${i}` }, { type: 'endlink' }]).flat(), ...Array.from({ length: 200_000 }, () => close),
+  ]));
+  it('200,000 ends without a beginning', () => timed([link, ...Array.from({ length: 200_000 }, (_, i): PasteToken => (i % 2 ? close : { type: 'endlink' })), link]));
+  it('100,000 copies of one item', () => timed(Array.from({ length: 100_000 }, (): PasteToken[] => [open, link, { type: 'text', text: '占い猫 PSA10' }, { type: 'endlink' }, { type: 'text', text: '¥1' }, close]).flat()));
   it('300,000 fragments of one line', () => timed([link, ...Array.from({ length: 300_000 }, (): PasteToken => ({ type: 'text', text: '1,' }))]));
   for (const c of [' ', '1', '1,', '¥1,111,', '(', '・', 'ー', 'A ', '12/', '落札', '2026/', '...', '送料', '前', 'ﷺ', '【SOLD', '-A']) {
     it(`5 MB of ${JSON.stringify(c)}`, () => {
