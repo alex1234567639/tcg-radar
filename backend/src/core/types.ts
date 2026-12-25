@@ -67,6 +67,9 @@ export type ReviewReason =
   | 'RARITY_MISMATCH'
   | 'RARITY_CONFLICT'
   | 'OTHER_RARITY_STATED'
+  // Found by checkCardName, which knows the names in the catalogue.
+  | 'CARD_NAME_MISMATCH'
+  | 'MULTIPLE_CARD_NAMES'
   // Not found by the parser: the site owner put a clear title aside.
   | 'HELD_BY_OWNER';
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  addPaste, applyCheck, dateError, dropPage, emptyPasteDraft, groupOf, isDoubtful, MAX_PASTE_ROWS, needsSoldWord, newGround,
+  addPaste, applyCheck, dateError, dropPage, emptyPasteDraft, fateOf, giveSoldWord, groupOf, isClashed, isDoubtful, needsWork, undated, unsaidOf, MAX_PASTE_ROWS, needsSoldWord, newGround,
   pasteTokens, pasteTotals, plainTextKind, previewBody, recordBody, rowErrors, setCard, setChoice, setDate, setGrade, shareDate, titleNumber,
   type PasteNode,
 } from '../app/composables/useAdminPaste.ts'
@@ -20,10 +20,10 @@ const listing = (listingId: string, change: Partial<PastedListing> = {}): Pasted
 })
 const card = (id: string): CardSummary => ({ id, cardNumber: 'DEMO2-JP001', series: 2, rarity: 'relief', names: { 'zh-TW': '虛構', ja: null, en: null }, plateGlyph: '虛', image: null })
 const answer = (change: Partial<PastePreviewItem> = {}): PastePreviewItem => ({
-  state: 'new', existingId: null, verdict: 'needs_review', reasons: ['CARD_NUMBER_NOT_FOUND'], grade: 'PSA-10', cardId: null, candidates: [card('1')], matchedBy: 'name', ...change,
+  state: 'new', existingId: null, verdict: 'needs_review', reasons: ['CARD_NUMBER_NOT_FOUND'], grade: 'PSA-10', cardId: null, candidates: [card('1')], matchedBy: 'name', doubtful: false, ...change,
 })
 const ACCEPTED = answer({ verdict: 'accepted', reasons: [], cardId: '1', matchedBy: 'number' })
-const paste = (...listings: PastedListing[]) => ({ listings, unreadable: 0, problem: null })
+const paste = (...listings: PastedListing[]) => ({ listings, unreadable: 0, onSale: 0, problem: null })
 function rowsOf(...answers: PastePreviewItem[]) {
   const draft = emptyPasteDraft()
   addPaste(draft, paste(...answers.map((_, i) => listing(`m${i}`))))
@@ -38,9 +38,15 @@ test('a page becomes tokens, with scripts and unsafe links left out', () => {
     el('a', { href: ' java\tscript:alert(1)' }, text('壞')),
     el('span', { style: 'color: red; display: flex' }, text('¥')), text('1,000'))
   assert.deepEqual(pasteTokens(page), [
-    { type: 'break' }, { type: 'link', href: 'https://jp.mercari.com/item/m1' }, { type: 'image', alt: '虛構' }, { type: 'text', text: ' 標題 一 ' }, { type: 'endlink' },
-    { type: 'break' }, { type: 'text', text: '壞' }, { type: 'break' }, { type: 'text', text: '¥' }, { type: 'break' }, { type: 'text', text: '1,000' },
+    { type: 'break', edge: 'open' }, { type: 'link', href: 'https://jp.mercari.com/item/m1' }, { type: 'image', alt: '虛構' }, { type: 'text', text: ' 標題 一 ' }, { type: 'endlink' },
+    { type: 'break', edge: 'close' }, { type: 'text', text: '壞' }, { type: 'break', edge: 'open' }, { type: 'text', text: '¥' }, { type: 'break', edge: 'close' }, { type: 'text', text: '1,000' },
   ])
+})
+
+test('crossed-out text is told apart, however it was crossed out', () => {
+  const page = el('body', {}, el('del', {}, text('1')), el('s', {}, el('b', {}, text('2'))), el('strike', {}, text('3')),
+    el('span', { style: 'color: red; text-decoration: line-through solid' }, text('4')), el('span', { style: 'text-decoration-line: line-through' }, text('5')), text('6'))
+  assert.deepEqual(pasteTokens(page).map((t) => (t.type === 'text' || t.type === 'struck') && `${t.type} ${t.text}`), ['struck 1', 'struck 2', 'struck 3', 'struck 4', 'struck 5', 'text 6'])
 })
 
 test('very deep nesting does not overflow', () => {
@@ -118,7 +124,7 @@ test('nothing goes out without a date and a price, wherever it goes', () => {
   const draft = emptyPasteDraft()
   addPaste(draft, paste(listing('m1', { priceJpy: null })))
   const row = draft.rows[0]!
-  applyCheck(row, answer({ verdict: 'rejected' }))
+  applyCheck(row, answer())
   assert.deepEqual(rowErrors(row, TODAY).map((e) => e.field), ['soldOn', 'priceJpy'])
   assert.deepEqual(previewBody([row], TODAY).rows[0], { platformId: 'mercari', listingId: 'm1', title: '虛構 m1', priceJpy: null, soldOn: null, soldOnApprox: false })
   setDate(row, '2026-12-01', true)
@@ -140,8 +146,21 @@ test('what is not called sold needs the owner\'s word for one of its pages', () 
   setChoice(draft.rows[0]!, 'dismiss')
   assert.equal(needsSoldWord(draft.rows[0]!, draft.pages), false)
   setChoice(draft.rows[0]!, 'sale')
-  draft.pages.find((p) => p.id === page.id)!.soldConfirmed = true
+  giveSoldWord(draft, page.id, true)
   assert.equal(needsSoldWord(draft.rows[0]!, draft.pages), false)
+  giveSoldWord(draft, page.id, false)
+  assert.equal(needsSoldWord(draft.rows[0]!, draft.pages), true)
+})
+
+test('the word for a page covers only the rows listed when it was given', () => {
+  const draft = emptyPasteDraft()
+  const page = addPaste(draft, paste(listing('m1', { soldStated: false }), listing('m2', { soldStated: false })))!
+  draft.rows.forEach((r) => applyCheck(r, ACCEPTED))
+  setChoice(draft.rows[1]!, 'dismiss')
+  assert.equal(unsaidOf(draft.rows, page.id).length, 1)
+  giveSoldWord(draft, page.id, true)
+  setChoice(draft.rows[1]!, null)
+  assert.deepEqual(draft.rows.map((r) => needsSoldWord(r, draft.pages)), [false, true])
 })
 
 test('a platform with nothing known in the paste is new ground', () => {
@@ -153,7 +172,7 @@ test('every open row goes to exactly one list, always as real data', () => {
   const { rows } = rowsOf(ACCEPTED, answer(), answer({ verdict: 'rejected' }), answer({ state: 'pending' }), answer())
   shareDate(rows, '2026-12-20')
   setChoice(rows[4]!, 'leave')
-  const { body, sent } = recordBody(rows)
+  const { body, sent } = recordBody(rows, TODAY)
   assert.equal(body.isDemo, false)
   assert.deepEqual([body.sales.length, body.reviews.length, body.dismissed.length], [1, 1, 1])
   assert.deepEqual(body.sales[0], { platformId: 'mercari', listingId: 'm0', title: '虛構 m0', priceJpy: 5000, soldOn: '2026-12-20', soldOnApprox: true, cardId: '1', grade: 'PSA-10' })
@@ -165,4 +184,59 @@ test('names a paste by where it came from, and reads a card number for the add l
   assert.equal(importName({ source: 'csv', fileName: 'a.csv', id: '3' }), 'a.csv')
   assert.equal(titleNumber('PSA10 虛構 ＤＥＭＯ９-ＪＰ０１８'), 'DEMO9-JP018')
   assert.equal(titleNumber('虛構'), null)
+})
+
+test('two pastes that disagree empty the value, untick the row and say so until it is typed', () => {
+  const draft = emptyPasteDraft()
+  addPaste(draft, paste(listing('m1', { soldOn: '2026-12-01' })))
+  const row = draft.rows[0]!
+  applyCheck(row, ACCEPTED)
+  addPaste(draft, paste(listing('m1', { priceJpy: 6000, soldOn: '2026-12-02' })))
+  assert.deepEqual([row.listing.priceJpy, row.soldOn, row.choice, isClashed(row), needsWork(row)], [null, '', null, true, true])
+  applyCheck(row, ACCEPTED)
+  assert.equal(row.choice, null)
+  // A third paste does not bring one of the two back, and one day for all is no answer either.
+  addPaste(draft, paste(listing('m1', { priceJpy: 5000, soldOn: '2026-12-01' })))
+  assert.deepEqual([row.listing.priceJpy, row.soldOn, undated(draft.rows).length], [null, '', 0])
+  row.price = '5,500'
+  setDate(row, '2026-12-03', false)
+  assert.equal(isClashed(row), false)
+})
+
+test('a sold price settles what an asking price did not', () => {
+  const draft = emptyPasteDraft()
+  addPaste(draft, paste(listing('m1', { priceJpy: 100, soldStated: false })))
+  addPaste(draft, paste(listing('m1', { priceJpy: 9000 })))
+  assert.deepEqual([draft.rows[0]!.listing.priceJpy, draft.rows[0]!.clash.price], [9000, false])
+})
+
+test('a paste with nothing new leaves no hidden page, so taking the first one back takes the rows', () => {
+  const draft = emptyPasteDraft()
+  const first = addPaste(draft, paste(listing('m1'), listing('m2')))!
+  const again = addPaste(draft, paste(listing('m1'), listing('m2')))!
+  assert.deepEqual([again.repeated, draft.pages.length, draft.rows[0]!.pages], [2, 1, [first.id]])
+  dropPage(draft, first.id)
+  assert.equal(draft.rows.length, 0)
+})
+
+test('a doubtful suggestion is never filled in, even as the only one', () => {
+  for (const change of [{ doubtful: true }, { reasons: ['CARD_NAME_MISMATCH' as const] }, { reasons: ['MULTIPLE_CARD_NAMES' as const] }]) {
+    const [row] = rowsOf(answer(change)).rows
+    assert.deepEqual([row!.cardId, isDoubtful(row!)], [null, true])
+    setChoice(row!, 'sale')
+    assert.equal(row!.choice, null)
+    setCard(row!, card('1'))
+    assert.equal(row!.choice, 'sale')
+  }
+})
+
+test('a skipped row asks for nothing: today stands in for the day, and without a price it is left out', () => {
+  const draft = emptyPasteDraft()
+  addPaste(draft, paste(listing('m1'), listing('m2', { priceJpy: null }), listing('m3', { soldOn: '2026-12-01' })))
+  draft.rows.forEach((r) => applyCheck(r, answer({ verdict: 'rejected' })))
+  assert.deepEqual(draft.rows.flatMap((r) => rowErrors(r, TODAY)), [])
+  assert.deepEqual(draft.rows.map(fateOf), ['dismiss', 'leave', 'dismiss'])
+  assert.equal(undated(draft.rows).length, 0)
+  assert.deepEqual(pasteTotals(draft.rows), { sale: 0, review: 0, dismiss: 2, leave: 1 })
+  assert.deepEqual(recordBody(draft.rows, TODAY).body.dismissed.map((r) => [r.listingId, r.soldOn, r.soldOnApprox]), [['m1', TODAY, true], ['m3', '2026-12-01', false]])
 })

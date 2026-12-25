@@ -364,6 +364,13 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     assert.equal(approved.json().data.soldOnApprox, true);
   });
 
+  it('queues a CSV title that names another card than its number', async () => {
+    const { data } = (await upload(`${HEAD}\n${line('name1', 'PSA10 SM-51 星塵龍,,,,')}\n${line('name2', 'PSA10 SM-51,,,,')}`)).json();
+    assert.deepEqual([data.acceptedRows, data.reviewRows, data.errorRows], [1, 1, 0]);
+    const [item] = (await get(`/reviews?importId=${data.id}`)).json().data.items;
+    assert.deepEqual(item.reasons, ['CARD_NAME_MISMATCH']);
+  });
+
   it('adds a sale once, with an audit entry', async () => {
     const audits = await count('admin_audit_log');
     const calls = invalidated;

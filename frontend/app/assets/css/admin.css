@@ -236,6 +236,9 @@ a.ad-saved:hover .nm{text-decoration:underline;text-underline-offset:3px}
 .ad-pages{border-top:2px solid var(--c-ink);margin-top:16px!important}
 .ad-pages li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-line)}
 .ad-sold{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:0 14px}
+.ad-sold .ad-det{flex-basis:100%;min-width:0}
+.ad-prev{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;margin:12px 0}
+.ad-rest{padding:8px 0}
 .adm .ask{background:var(--c-warn-bg);box-shadow:-10px 0 0 var(--c-warn-bg),10px 0 0 var(--c-warn-bg)}
 .ad-day{padding:12px 0;display:grid;gap:8px;border-bottom:1px solid var(--c-line)}
 .ad-day form,.ad-pr-day{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
@@ -267,6 +270,11 @@ a.ad-saved:hover .nm{text-decoration:underline;text-underline-offset:3px}
 .adm .ad-pr-n{min-height:44px;display:flex;align-items:center}
 .ad-pr .ad-opt{padding:4px 10px;gap:10px;background:#fff}
 .ad-key{display:none}
+/* On the narrowest phones the card number would run into the rarity column. */
+@media (max-width:359.98px){
+.ad-pr .ad-opt{padding:4px 6px;gap:6px}
+.ad-pr .ad-card{gap:4px 6px}
+}
 .ad-pr-a{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 12px}
 .ad-fate{line-height:44px;font-size:var(--t-13);color:var(--c-ink-2);margin-right:auto}
 .ad-pr.on .ad-fate{color:var(--c-brand);font-weight:var(--w-bold)}

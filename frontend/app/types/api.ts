@@ -364,6 +364,8 @@ export interface PastePreviewItem {
   cardId: string | null
   candidates: CardSummary[]
   matchedBy: 'number' | 'name' | null
+  /** The suggestion cannot be relied on: it has to be picked one by one. */
+  doubtful: boolean
 }
 
 export interface PasteRowInput {

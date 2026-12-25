@@ -29,6 +29,7 @@ function read(data: DataTransfer) {
   const page = new DOMParser().parseFromString(html, 'text/html')
   const result = readPaste(pasteTokens(page.body), { now: new Date() })
   if (result.problem) emit('refuse', PROBLEM[result.problem])
+  else if (!result.listings.length && result.onSale) emit('refuse', `這頁讀到的 ${result.onSale} 筆都還在賣，沒有列入。把搜尋結果篩選成已售出再複製。`)
   else if (!result.listings.length) emit('refuse', `找到商品連結，但讀不出任何一筆的標題${result.unreadable ? `（${result.unreadable} 筆）` : ''}。確認複製的是搜尋結果頁，不是單一商品頁。`)
   else emit('read', result)
 }

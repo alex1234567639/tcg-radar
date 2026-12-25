@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildCatalogue } from '../src/core/card-number.ts';
 import { parseTitle } from '../src/core/parse-title.ts';
-import { buildCardNameIndex, suggestCards } from '../src/core/suggest-cards.ts';
+import { buildCardNameIndex, checkCardName, suggestCards } from '../src/core/suggest-cards.ts';
 import type { NamedCard } from '../src/core/suggest-cards.ts';
 import type { CardPrint, Rarity } from '../src/core/types.ts';
 
@@ -14,6 +14,7 @@ const setup = (cards: NamedCard[]) => {
   const names = buildCardNameIndex(cards);
   return (title: string) => suggestCards(title, parseTitle(title, catalogue), catalogue, names);
 };
+const brief = ({ cardIds, matchedBy }: ReturnType<ReturnType<typeof setup>>) => ({ cardIds, matchedBy });
 
 // Invented names and numbers.
 const suggest = setup([
@@ -26,17 +27,17 @@ const suggest = setup([
 
 describe('by card number', () => {
   it('lists both rarities, the stated one first', () => {
-    assert.deepEqual(suggest('DEMO-JP001 PSA10'), { cardIds: ['10', '11'], matchedBy: 'number' });
+    assert.deepEqual(brief(suggest('DEMO-JP001 PSA10')), { cardIds: ['10', '11'], matchedBy: 'number' });
     assert.deepEqual(suggest('DEMO-JP001 ホログラフィック PSA10').cardIds, ['11', '10']);
   });
-  it('goes before any name', () => assert.deepEqual(suggest('みかん色の占い猫 DEMO-JP004 PSA10'), { cardIds: ['14'], matchedBy: 'number' }));
+  it('goes before any name', () => assert.deepEqual(brief(suggest('みかん色の占い猫 DEMO-JP004 PSA10')), { cardIds: ['14'], matchedBy: 'number' }));
   it('lists every number', () => assert.deepEqual(suggest('DEMO-JP003 DEMO-JP004 PSA10').cardIds, ['13', '14']));
   it('accepts a number without its hyphen', () => {
     const loose = setup([card('1', 'DM-51', 'relief', 'テスト番人')]);
-    assert.deepEqual(loose('DM51 PSA10'), { cardIds: ['1'], matchedBy: 'number' });
+    assert.deepEqual(brief(loose('DM51 PSA10')), { cardIds: ['1'], matchedBy: 'number' });
   });
   it('falls back to the name when the number is unknown', () => {
-    assert.deepEqual(suggest('みかん色の占い猫 DEMO-JP999 PSA10'), { cardIds: ['13'], matchedBy: 'name' });
+    assert.deepEqual(brief(suggest('みかん色の占い猫 DEMO-JP999 PSA10')), { cardIds: ['13'], matchedBy: 'name' });
   });
 });
 
@@ -69,7 +70,7 @@ describe('by name', () => {
     ['', []],
   ];
   for (const [title, ids] of cases) {
-    it(title || '(empty)', () => assert.deepEqual(suggest(title), { cardIds: ids, matchedBy: ids.length > 0 ? 'name' : null }));
+    it(title || '(empty)', () => assert.deepEqual(brief(suggest(title)), { cardIds: ids, matchedBy: ids.length > 0 ? 'name' : null }));
   }
   it('stops at six, with every name represented', () => {
     const many = setup([
@@ -79,6 +80,76 @@ describe('by name', () => {
     const { cardIds } = many('とても長い名前の番人 と 占い猫の親分 PSA10');
     assert.equal(cardIds.length, 6);
     assert.deepEqual(cardIds.slice(0, 3), ['1', '99', '2']);
+  });
+});
+
+describe('doubtful suggestions', () => {
+  const cards = setup([
+    card('1', 'DEMO2-JP001', 'relief', '霧灯書庫の番人', [], null, '霧燈書庫守衛'),
+    card('2', 'DEMO2-JP002', 'relief', '紙凧の風車騎士'),
+    card('3', 'DEMO2-JP003', 'holographic', '苔岩の配達亀'),
+    card('4', 'DEMO3-JP001', 'relief', '星砂の時計竜'),
+    card('5', 'DEMO3-JP002', 'relief', 'ウルトラ綿毛'),
+    card('6', 'DEMO3-JP003', 'relief', 'カイジ'),
+  ]);
+  const sure = [
+    '遊戯王 霧灯書庫の番人 レリーフ PSA10', '霧灯書庫の番人PSA10', '【美品】遊戯王霧灯書庫の番人レリーフPSA10', '霧灯書庫の番人・レリーフ PSA10', '霧灯書庫の番人 霧燈書庫守衛 PSA10',
+    'DEMO2-JP001 PSA10', '霧灯書庫の番人 DEMO2-JP001 PSA10', '苔岩の配達亀 ホロ PSA10', '苔岩の配達亀 ホログラ PSA10', 'ウルトラ綿毛 PSA10', '占い猫 PSA10',
+  ];
+  for (const title of sure) it(`not ${title}`, () => assert.equal(cards(title).doubtful, false));
+  const doubtful = [
+    '星砂の時計竜使い PSA10', '真星砂の時計竜 PSA10', '星砂の時計竜・改 PSA10', '星砂の時計竜使い DEMO3-JP001 PSA10',
+    '霧灯書庫の番人 ホロ PSA10', '霧灯書庫の番人 ホログラ PSA10', '霧灯書庫の番人 シク PSA10', '霧灯書庫の番人 ウルトラ PSA10', '霧灯書庫の番人 UR PSA10', '苔岩の配達亀 アルティ PSA10', 'DEMO2-JP001 ホロ PSA10',
+    '霧灯書庫の番人 紙凧の風車騎士 PSA10', 'DEMO2-JP001 DEMO2-JP002 PSA10', '霧灯書庫の番人 DEMO2-JP002 PSA10', '霧灯書庫の番人 DEMO9-JP999 PSA10', 'カイジ PSA10',
+  ];
+  for (const title of doubtful) {
+    it(title, () => {
+      const s = cards(title);
+      assert.ok(s.cardIds.length > 0);
+      assert.equal(s.doubtful, true);
+    });
+  }
+});
+
+describe('the name check of an accepted title', () => {
+  const cards = [
+    card('1', 'DEMO2-JP001', 'relief', '霧灯書庫の番人', ['司書さん'], 'Keeper of the Lamp Library', '霧燈書庫守衛'),
+    card('2', 'DEMO2-JP002', 'relief', '紙凧の風車騎士'),
+    card('3', 'DEMO2-JP003', 'relief', '霧灯書庫の番人長'),
+    card('4', 'DEMO4-JP001', 'relief', '霧灯書庫の番人'),
+    card('5', 'DEMO2-JP001', 'holographic', '霧灯書庫の番人'),
+    card('6', 'DEMO2-JP006', 'relief', '橘'),
+  ];
+  const catalogue = buildCatalogue(cards.map((c): CardPrint => ({ ...c, game: 'yugioh', otherRarities: 'none' })));
+  const names = buildCardNameIndex(cards);
+  const check = (title: string) => {
+    const parsed = parseTitle(title, catalogue);
+    assert.equal(parsed.verdict, 'accepted', title);
+    return checkCardName(title, parsed, names);
+  };
+  const fine = [
+    '霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10', 'レリーフ DEMO2-JP001 PSA10', '司書さん レリーフ DEMO2-JP001 PSA10', '霧燈書庫守衛 レリーフ DEMO2-JP001 PSA10',
+    'KEEPER OF THE LAMP LIBRARY 霧灯書庫の番人 レリーフ DEMO2-JP001 PSA10', '霧灯書庫の番人 レリーフ DEMO4-JP001 PSA10', '霧灯書庫の番人 ホログラフィック DEMO2-JP001 PSA10',
+    '霧灯書庫の番人長 レリーフ DEMO2-JP003 PSA10', '橘 レリーフ DEMO2-JP006 PSA10', '見知らぬ名前 レリーフ DEMO2-JP002 PSA10',
+  ];
+  for (const title of fine) it(title, () => assert.equal(check(title).verdict, 'accepted'));
+  const wrong: [string, string][] = [
+    ['霧灯書庫の番人 レリーフ DEMO2-JP002 PSA10', 'CARD_NAME_MISMATCH'],
+    ['霧灯書庫の番人長 レリーフ DEMO2-JP001 PSA10', 'CARD_NAME_MISMATCH'],
+    ['霧灯書庫の番人 レリーフ DEMO2-JP003 PSA10', 'CARD_NAME_MISMATCH'],
+    ['霧灯書庫の番人 紙凧の風車騎士 レリーフ DEMO2-JP002 PSA10', 'MULTIPLE_CARD_NAMES'],
+    ['紙凧の風車騎士 ホロ レリーフ DEMO2-JP002 PSA10', 'RARITY_MISMATCH'],
+    ['紙凧の風車騎士 スーレア レリーフ DEMO2-JP002 PSA10', 'RARITY_MISMATCH'],
+  ];
+  for (const [title, reason] of wrong) {
+    it(title, () => {
+      const r = check(title);
+      assert.deepEqual([r.verdict, r.reasons, r.cardPrintId, r.grade], ['needs_review', [reason], null, '10']);
+    });
+  }
+  it('leaves other verdicts alone', () => {
+    const parsed = parseTitle('霧灯書庫の番人 PSA10相当 DEMO2-JP002', catalogue);
+    assert.equal(checkCardName('霧灯書庫の番人 PSA10相当 DEMO2-JP002', parsed, names), parsed);
   });
 });
 

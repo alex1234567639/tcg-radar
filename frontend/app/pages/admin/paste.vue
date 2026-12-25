@@ -19,6 +19,8 @@ const dropEl = useTemplateRef<{ ask: () => Promise<boolean> }>('dropEl')
 /** `quiet`: the list of pages already shows it, so it is only read out. */
 const notice = ref<{ kind: 'ok' | 'bad', text: string, quiet?: boolean } | null>(null)
 const done = shallowRef<ImportRecord | null>(null)
+/** Something was pasted since: the result is of the send before, not of what is on screen now. */
+const earlier = ref(false)
 
 // ---------- taking in a paste ----------
 function add(result: PasteResult) {
@@ -30,20 +32,35 @@ function add(result: PasteResult) {
   strict.value = false
   problem.value = null
   const what = page.platforms.map((p) => `${PASTE_PLATFORM_TEXT[p.id]} ${p.count} 筆`).join('、')
-  const extra = [page.repeated && `其中 ${page.repeated} 筆剛才貼過，已經合併`, page.unreadable && `另有 ${page.unreadable} 筆讀不出標題，沒有列出`].filter(Boolean).join('；')
-  notice.value = { kind: page.unreadable ? 'bad' : 'ok', text: `讀到 ${what}${extra ? `，${extra}` : ''}。`, quiet: !extra }
-  if (page.repeated === page.found) draft.value.pages = draft.value.pages.filter((p) => p !== page && p.id !== page.id)
+  const clashed = rows.value.filter((r) => isOpen(r) && isClashed(r)).length
+  const extra = [
+    page.repeated && `其中 ${page.repeated} 筆剛才貼過，已經合併`,
+    clashed && `有 ${clashed} 筆兩次貼的價格或日期不同，要填正確的`,
+    page.unreadable && `另有 ${page.unreadable} 筆讀不出標題，沒有列出`,
+    page.onSale && `另有 ${page.onSale} 筆還在賣，沒有列入`,
+  ].filter(Boolean).join('；')
+  earlier.value = true
+  notice.value = { kind: page.unreadable || clashed ? 'bad' : 'ok', text: `讀到 ${what}${extra ? `，${extra}` : ''}。`, quiet: !extra }
   check()
 }
-const refuse = (text: string) => (notice.value = { kind: 'bad', text })
+function refuse(text: string) {
+  notice.value = { kind: 'bad', text }
+  earlier.value = true
+}
 
 const labels = computed(() => draft.value.pages.map((page, i) => ({
   page,
   name: `第 ${i + 1} 頁`,
   what: page.platforms.map((p) => `${PASTE_PLATFORM_TEXT[p.id]} ${p.count} 筆`).join('、'),
   // Asked of each paste that has something in it which the marketplace does not call sold.
-  asks: rows.value.some((r) => isOpen(r) && !r.listing.soldStated && r.pages.includes(page.id)),
+  unsaid: unsaidOf(rows.value, page.id),
 })))
+const given = (list: readonly PasteRow[]) => list.every((r) => !needsSoldWord(r, draft.value.pages))
+const shown = ref<number[]>([])
+const showUnsaid = (id: number, event: Event) => {
+  const others = shown.value.filter((x) => x !== id)
+  shown.value = (event.target as HTMLDetailsElement).open ? [...others, id] : others
+}
 const dropping = ref('')
 async function drop(id: number, name: string) {
   const mine = rows.value.filter((r) => r.pages.length === 1 && r.pages[0] === id)
@@ -124,12 +141,23 @@ const unsent = useUnsentPaste()
 
 const open = ref<{ id: number, part: PastePart } | null>(null)
 const ticks = () => [...pageEl.value?.querySelectorAll<HTMLInputElement>('[data-tick]') ?? []]
+/** The rows' own boxes, without those of the groups. */
+const rowTicks = () => ticks().filter((t) => t.dataset.row)
+async function next(row: PasteRow) {
+  await nextTick()
+  const boxes = rowTicks()
+  const at = boxes.findIndex((t) => Number(t.dataset.row) === row.id)
+  // Onwards first, then whatever was passed over. With nothing left the focus stays: the send button
+  // would be a space bar away.
+  const work = new Set(rows.value.filter(needsWork).map((r) => r.id))
+  ;[...boxes.slice(at + 1), ...boxes.slice(0, at)].find((t) => work.has(Number(t.dataset.row)))?.focus()
+}
 async function finish(row: PasteRow) {
   open.value = null
   await nextTick()
-  const all = ticks()
-  const at = all.findIndex((t) => t.closest('.ad-pr')?.contains(document.getElementById(`pr-${row.id}-t`)))
-  ;(all[at + 1] ?? all[at])?.focus()
+  const boxes = rowTicks()
+  const at = boxes.findIndex((t) => Number(t.dataset.row) === row.id)
+  ;(boxes[at + 1] ?? boxes[at])?.focus()
 }
 function jump(kind: string) {
   const heading = pageEl.value?.querySelector<HTMLElement>(`#pg-${kind} h2`)
@@ -172,15 +200,17 @@ const strict = ref(false)
 const problemEl = useTemplateRef<HTMLElement>('problemEl')
 const doneEl = useTemplateRef<HTMLElement>('doneEl')
 
-const unsold = computed(() => labels.value.filter((l) => !l.page.soldConfirmed && rows.value.some((r) => r.pages.includes(l.page.id) && needsSoldWord(r, draft.value.pages))))
+const unsold = computed(() => labels.value.filter((l) => !given(l.unsaid)))
 const faulty = computed(() => rows.value.filter((r) => rowErrors(r, today.value).length))
 const blocks = computed(() => {
   const priceless = faulty.value.filter((r) => priceOf(r) === null).length
   const others = faulty.value.filter((r) => rowErrors(r, today.value).some((e) => e.code !== 'MISSING_VALUE')).length
+  const clashed = faulty.value.filter((r) => r.clash.date && !r.soldOn).length
   return [
     waiting.value && `${waiting.value} 筆還沒檢查`,
-    unsold.value.length && `${unsold.value.map((l) => l.name).join('、')}要確認都已售出`,
+    unsold.value.length && `${unsold.value.map((l) => l.name).join('、')}要確認沒寫已售出的那幾筆`,
     noDate.value && `${noDate.value} 筆沒有成交日`,
+    clashed && `${clashed} 筆兩次貼的日期不同`,
     priceless && `${priceless} 筆沒有價格`,
     others && `${others} 筆有欄位要改`,
   ].filter(Boolean) as string[]
@@ -208,7 +238,7 @@ async function send() {
   if (!sendable.value) return
   busy.value = true
   open.value = null
-  const { body, sent } = recordBody(rows.value)
+  const { body, sent } = recordBody(rows.value, today.value)
   // Everything that was on the page now leaves it. What is pasted while this is under way stays.
   const all = new Set(rows.value.map((r) => r.id))
   const answer = await call<ImportRecord>('/admin/pastes', { method: 'POST', body: { ...body } })
@@ -218,6 +248,7 @@ async function send() {
     notice.value = null
     strict.value = false
     dropRows(draft.value, all)
+    earlier.value = rows.value.length > 0
     countPending()
     await nextTick()
     window.scrollTo({ top: 0 })
@@ -257,9 +288,10 @@ async function send() {
     <h1>貼上成交</h1>
     <p class="ad-by"><AdminDatasetTag :is-demo="false" /><span class="sub">這裡貼的一律算真實成交。<b v-if="site.isDemo">現在是示範站台，示範站不會顯示這些真實成交。</b></span></p>
 
-    <section v-if="done" ref="doneEl" class="ad-box ok" tabindex="-1" aria-label="送出結果">
-      <AppIcon name="check" />
-      <p><b>已送出：收錄 {{ done.acceptedRows }}、待審 {{ done.reviewRows }}、略過 {{ done.rejectedRows }}。</b>按 ⌘V 可以接著貼下一頁。</p>
+    <section v-if="done" ref="doneEl" :class="earlier ? 'ad-prev' : 'ad-box ok'" tabindex="-1" :aria-label="earlier ? '上一次的送出結果' : '送出結果'">
+      <AppIcon v-if="!earlier" name="check" />
+      <p v-if="earlier" class="sub">上一次送出的：收錄 {{ done.acceptedRows }}、待審 {{ done.reviewRows }}、略過 {{ done.rejectedRows }}。之後貼的還沒送出。</p>
+      <p v-else><b>已送出：收錄 {{ done.acceptedRows }}、待審 {{ done.reviewRows }}、略過 {{ done.rejectedRows }}。</b>按 ⌘V 可以接著貼下一頁。</p>
       <NuxtLink class="btn" :to="`/admin/imports/${done.id}`">看匯入紀錄</NuxtLink>
       <NuxtLink v-if="done.reviewRows" class="btn" :to="`/admin/reviews?importId=${done.id}`">審核這 {{ done.reviewRows }} 筆</NuxtLink>
     </section>
@@ -279,12 +311,21 @@ async function send() {
 
     <div v-if="rows.length" class="ad-stage" :class="{ dim: busy }" :inert="busy">
       <ul class="ad-pages" aria-label="已經貼上的頁">
-        <li v-for="{ page, name, what, asks } in labels" :key="page.id" :class="{ ask: asks && !page.soldConfirmed }">
-          <p><b>{{ name }}</b>　{{ what }}<span v-if="page.repeated" class="sub">　{{ page.repeated }} 筆和前面重複</span></p>
+        <li v-for="{ page, name, what, unsaid } in labels" :key="page.id" :class="{ ask: !given(unsaid) }">
+          <p><b>{{ name }}</b>　{{ what }}<span v-if="page.repeated" class="sub">　{{ page.repeated }} 筆和前面重複</span><span v-if="page.onSale" class="sub">　另有 {{ page.onSale }} 筆還在賣，沒有列入</span></p>
           <button type="button" class="btn" @click="drop(page.id, name)">拿掉<span class="vh">{{ name }}</span></button>
-          <div v-if="asks" class="ad-sold">
-            <label class="ad-check"><input :id="`sold-${page.id}`" v-model="page.soldConfirmed" type="checkbox"><b>這頁都是已售出的商品</b></label>
-            <span class="sub">平台沒寫是不是賣掉了。還在賣的，開價會被當成成交價。</span>
+          <div v-if="unsaid.length" class="ad-sold">
+            <label class="ad-check"><input :id="`sold-${page.id}`" type="checkbox" :checked="given(unsaid)" @change="giveSoldWord(draft, page.id, ($event.target as HTMLInputElement).checked)"><b>沒寫已售出的 {{ unsaid.length }} 筆，都是已經賣掉的</b></label>
+            <span class="sub">還在賣的，開價會被當成成交價。</span>
+            <details class="ad-det" @toggle="showUnsaid(page.id, $event)">
+              <summary>{{ shown.includes(page.id) ? '收起' : `看是哪 ${unsaid.length} 筆` }}<AppIcon name="down" small /></summary>
+              <ul v-if="shown.includes(page.id)" class="ad-known">
+                <li v-for="r in unsaid" :key="r.id">
+                  <span class="ti" lang="ja">{{ r.listing.title }}</span>
+                  <span class="sub">{{ r.listing.priceJpy === null ? '沒有價格' : formatYen(r.listing.priceJpy) }}　<a v-if="safeUrl(r.listing.url)" class="lnk ad-tap" :href="safeUrl(r.listing.url)!" target="_blank" rel="noopener noreferrer">{{ PASTE_PLATFORM_TEXT[r.listing.platformId] }}<AppIcon name="external" small /><span class="vh">（新分頁）</span></a></span>
+                </li>
+              </ul>
+            </details>
           </div>
         </li>
       </ul>
@@ -307,7 +348,7 @@ async function send() {
       </nav>
       <p v-if="groups.length" class="sub ad-keys"><kbd>↑</kbd><kbd>↓</kbd> 換筆　<kbd>空白鍵</kbd> 勾選　<kbd>1</kbd>–<kbd>6</kbd> 選候選　<kbd>Enter</kbd> 改卡片或分數　<kbd>D</kbd> 改日期　<kbd>X</kbd> 略過　<kbd>⌘Enter</kbd> 送出</p>
 
-      <AdminPasteGroup v-for="g in groups" :key="g.kind" :kind="g.kind" :title="g.title" :note="g.note" :rows="g.rows" :today="today" :open="open" :strict="strict" @open="open = $event" @done="finish" />
+      <AdminPasteGroup v-for="g in groups" :key="g.kind" :kind="g.kind" :title="g.title" :note="g.note" :rows="g.rows" :today="today" :open="open" :strict="strict" @open="open = $event" @done="finish" @next="next" />
 
       <section v-if="known.length">
         <h2 class="ad-h2">已經處理過 {{ known.length }} 筆 <span class="sub">{{ knownCounts }}，不會再送出。</span></h2>

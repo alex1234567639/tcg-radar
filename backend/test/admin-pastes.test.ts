@@ -29,8 +29,11 @@ describe('pasted sales', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is not
       INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities)
         SELECT id, game, 'TDGS-JP040', 'holographic', 'none' FROM sets;
       INSERT INTO card_names SELECT id, 'ja', '架空の星屑竜' FROM card_prints;
+      INSERT INTO card_prints (set_id, game, card_number, rarity, other_rarities)
+        SELECT id, game, 'TDGS-JP041', 'holographic', 'none' FROM sets;
+      INSERT INTO card_names SELECT id, 'ja', '架空の毛糸大蛇' FROM card_prints WHERE card_number = 'TDGS-JP041';
     `);
-    cardId = (await db.pool.query('SELECT id FROM card_prints')).rows[0].id;
+    cardId = (await db.pool.query("SELECT id FROM card_prints WHERE card_number = 'TDGS-JP040'")).rows[0].id;
 
     // The role the README grants, so that the endpoints work without owning the tables.
     const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
@@ -113,6 +116,21 @@ describe('pasted sales', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is not
     assert.deepEqual(items[1].candidates.map((c: any) => c.id), [cardId]);
     assert.equal(items[2].verdict, 'rejected');
     assert.deepEqual(await counts(), before);
+  });
+
+  it('holds back a title whose name and number are of different cards', async () => {
+    const mismatch = row({ title: 'PSA10 TDGS-JP040 架空の毛糸大蛇' });
+    const both = row({ title: 'PSA10 TDGS-JP040 架空の星屑竜 架空の毛糸大蛇' });
+    const items = await preview([mismatch, both, row(), row({ title: 'PSA10 架空の星屑竜使い' })]);
+    assert.deepEqual(items.map((i: any) => [i.verdict, i.reasons, i.cardId, i.doubtful]), [
+      ['needs_review', ['CARD_NAME_MISMATCH'], null, true],
+      ['needs_review', ['MULTIPLE_CARD_NAMES'], null, true],
+      ['accepted', [], cardId, false],
+      ['needs_review', ['CARD_NUMBER_NOT_FOUND'], null, true],
+    ]);
+    const { data } = (await post('/pastes', body({ reviews: [mismatch], dismissed: [both] }))).json();
+    const stored = (await db.pool.query('SELECT verdict, reasons FROM review_queue WHERE import_batch_id = $1 ORDER BY id', [data.id])).rows;
+    assert.deepEqual(stored.map((r) => [r.verdict, r.reasons]).sort(), [['needs_review', ['CARD_NAME_MISMATCH']], ['needs_review', ['MULTIPLE_CARD_NAMES']]]);
   });
 
   it('records all three lists at once, with the parser run on the server', async () => {

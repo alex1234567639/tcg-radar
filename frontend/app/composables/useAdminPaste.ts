@@ -4,6 +4,7 @@ import type { PastedListing, PastePlatform, PasteResult, PasteToken } from '../.
 import type { ReasonCode } from '../../../backend/src/core/types.ts'
 import { findCardNumbers, formatCardNumber } from '../../../backend/src/core/card-number.ts'
 import { normalizeText } from '../../../backend/src/core/normalize.ts'
+import { mergeListing } from '../../../backend/src/core/paste-listings.ts'
 import { readPrice } from './useAdminForm.ts'
 
 /** What one request may hold. More than this has to be sent first. */
@@ -29,6 +30,9 @@ const BLOCK = new Set(('ADDRESS ARTICLE ASIDE BLOCKQUOTE BR BUTTON DD DETAILS DI
 // A copied page carries its computed styles, and most of its boxes are spans.
 const BLOCK_STYLE = /(?:^|;)\s*display\s*:\s*(?:block|flex|grid|table|list-item|flow-root)/i
 
+const STRUCK = new Set(['DEL', 'S', 'STRIKE'])
+const STRUCK_STYLE = /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*line-through/i
+
 /** Only web addresses. Browsers ignore control characters and spaces in a scheme, so they are dropped first. */
 function webHref(value: string | null): string | null {
   const href = (value ?? '').replace(/[\u0000-\u0020]/g, '')
@@ -39,9 +43,12 @@ function webHref(value: string | null): string | null {
 /** Reads a parsed page without touching it. Walks with a stack: a page may be nested deeper than calls may go. */
 export function pasteTokens(root: PasteNode): PasteToken[] {
   const tokens: PasteToken[] = []
-  // Never merged: readPaste tells the gap between two listings from the gaps inside one by their number.
-  const breakLine = () => void tokens.push({ type: 'break' })
+  // Never merged, and each with its edge: readPaste counts them to tell the gap between two listings
+  // from the gaps inside one.
+  const breakLine = (edge: 'open' | 'close' | 'point') => void tokens.push({ type: 'break', edge })
   const stack: (PasteNode | (() => void))[] = [root]
+  // Inside this many crossed-out elements: an old price written there must not be read as the price.
+  let struck = 0
   while (stack.length > 0) {
     const node = stack.pop()!
     if (typeof node === 'function') {
@@ -50,7 +57,7 @@ export function pasteTokens(root: PasteNode): PasteToken[] {
     }
     if (node.nodeType === 3) {
       const text = (node.nodeValue ?? '').replace(/\s+/g, ' ')
-      if (text.trim()) tokens.push({ type: 'text', text })
+      if (text.trim()) tokens.push({ type: struck ? 'struck' : 'text', text })
       continue
     }
     // 1 is an element, 9 a document, 11 a fragment.
@@ -62,9 +69,17 @@ export function pasteTokens(root: PasteNode): PasteToken[] {
       if (alt) tokens.push({ type: 'image', alt })
       continue
     }
-    if (BLOCK.has(name) || BLOCK_STYLE.test(node.getAttribute?.('style') ?? '')) {
-      breakLine()
-      stack.push(breakLine)
+    const style = node.getAttribute?.('style') ?? ''
+    if (STRUCK.has(name) || STRUCK_STYLE.test(style)) {
+      struck++
+      stack.push(() => struck--)
+    }
+    if (BLOCK.has(name) || BLOCK_STYLE.test(style)) {
+      if (name === 'BR' || name === 'HR') breakLine('point')
+      else {
+        breakLine('open')
+        stack.push(() => breakLine('close'))
+      }
     }
     const href = name === 'A' ? webHref(node.getAttribute?.('href') ?? null) : null
     if (href) {
@@ -101,6 +116,10 @@ export interface PasteRow {
   soldOnApprox: boolean
   /** Set by "one day for all", so that it can be set again. */
   sharedDate: boolean
+  /** Given by the owner for this row: a later paste leaves it alone. */
+  ownDate: boolean
+  /** Two pastes disagreed, so the value was dropped and has to be typed. */
+  clash: { price: boolean, date: boolean }
   /** Typed. Only used when the page gave no price. */
   price: string
   /** What the owner, or the first check, decided. Null: goes to the review queue. */
@@ -116,8 +135,10 @@ export interface PastePage {
   found: number
   repeated: number
   unreadable: number
-  /** The owner's word that everything on this page has been sold. Asked again for each paste. */
-  soldConfirmed: boolean
+  /** Still for sale, and so not listed. */
+  onSale: number
+  /** Rows the owner has said were sold, out of those listed when saying so. Asked again for each paste. */
+  soldWord: number[]
 }
 
 export interface PasteDraft { nextId: number, pages: PastePage[], rows: PasteRow[], sharedDate: string }
@@ -126,7 +147,7 @@ export const emptyPasteDraft = (): PasteDraft => ({ nextId: 1, pages: [], rows: 
 const listingKey = ({ platformId, listingId }: PastedListing) => `${platformId}/${listingId}`
 
 /** Adds one paste to what is there. Null: it would be more than one request can take. */
-export function addPaste(draft: PasteDraft, { listings, unreadable }: PasteResult): PastePage | null {
+export function addPaste(draft: PasteDraft, { listings, unreadable, onSale }: PasteResult): PastePage | null {
   // What is left of finished pages would only be in the way.
   if (!draft.rows.some(isOpen)) Object.assign(draft, { pages: [], rows: [] })
   const known = new Map(draft.rows.map((r) => [listingKey(r.listing), r]))
@@ -134,25 +155,43 @@ export function addPaste(draft: PasteDraft, { listings, unreadable }: PasteResul
   const fresh = unique.filter((l) => !known.has(listingKey(l)))
   if (draft.rows.length + fresh.length > MAX_PASTE_ROWS) return null
 
-  const page: PastePage = { id: draft.nextId++, platforms: [], found: unique.length, repeated: unique.length - fresh.length, unreadable, soldConfirmed: false }
+  const page: PastePage = { id: draft.nextId++, platforms: [], found: unique.length, repeated: unique.length - fresh.length, unreadable, onSale, soldWord: [] }
+  // A paste with nothing new gets no line, so no row may be tied to it: it could never be taken back.
+  const listed = fresh.length > 0 || unique.length === 0
   for (const listing of unique) {
     const seen = page.platforms.find((p) => p.id === listing.platformId)
     if (seen) seen.count++
     else page.platforms.push({ id: listing.platformId, count: 1 })
     const row = known.get(listingKey(listing))
     if (!row) continue
-    // The same listing seen again can only add to what is known about it.
-    row.pages.push(page.id)
-    row.listing = { ...row.listing, priceJpy: row.listing.priceJpy ?? listing.priceJpy, soldStated: row.listing.soldStated || listing.soldStated }
-    if (!row.soldOn && listing.soldOn) Object.assign(row, { soldOn: listing.soldOn, soldOnApprox: listing.soldOnApprox })
+    if (listed) row.pages.push(page.id)
+    mergeRow(row, listing)
   }
-  draft.pages.push(page)
+  if (listed) draft.pages.push(page)
   draft.rows.push(...fresh.map((listing): PasteRow => ({
     id: draft.nextId++, listing, pages: [page.id], check: null, extra: [], cardId: null, grade: null,
-    soldOn: listing.soldOn ?? '', soldOnApprox: listing.soldOnApprox, sharedDate: false, price: '', choice: null, touched: false, errors: [],
+    soldOn: listing.soldOn ?? '', soldOnApprox: listing.soldOnApprox, sharedDate: false, ownDate: false, clash: { price: false, date: false }, price: '', choice: null, touched: false, errors: [],
   })))
   return page
 }
+
+/** The same listing pasted again. The core decides what still holds. */
+function mergeRow(row: PasteRow, incoming: PastedListing): void {
+  const before = row.listing
+  const merged = mergeListing(before, incoming)
+  // A dropped value stays dropped, unless a page that calls it sold now settles what asking prices did not.
+  const settled = incoming.soldStated && !before.soldStated
+  const price = (row.clash.price && !settled) || (merged.priceJpy === null && (before.priceJpy ?? incoming.priceJpy) !== null)
+  const date = (row.clash.date && !settled) || (merged.soldOn === null && (before.soldOn ?? incoming.soldOn) !== null)
+  row.clash = { price: price && !(settled && merged.priceJpy !== null), date: date && !row.ownDate }
+  row.listing = row.clash.price ? { ...merged, priceJpy: null } : merged
+  if (row.clash.date) Object.assign(row, { soldOn: '', soldOnApprox: false, sharedDate: false })
+  else if (!row.ownDate && merged.soldOn) Object.assign(row, { soldOn: merged.soldOn, soldOnApprox: merged.soldOnApprox, sharedDate: false })
+  if (isClashed(row) && row.choice === 'sale') row.choice = null
+}
+
+/** Something that two pastes disagreed about is still empty. */
+export const isClashed = (row: PasteRow): boolean => (row.clash.price && priceOf(row) === null) || (row.clash.date && !row.soldOn)
 
 /** Takes one paste back. What was also in another one stays. */
 export function dropPage(draft: PasteDraft, id: number): void {
@@ -167,18 +206,19 @@ export function dropRows(draft: PasteDraft, ids: ReadonlySet<number>): void {
   draft.pages = draft.pages.filter((p) => draft.rows.some((r) => r.pages.includes(p.id)))
 }
 
-/** The title contradicts the only card there is: agreeing to the whole group must not agree to this. */
-const DOUBTFUL: readonly ReasonCode[] = ['RARITY_MISMATCH', 'OTHER_RARITY_STATED', 'RARITY_CONFLICT']
-export const isDoubtful = (row: PasteRow): boolean => row.check?.reasons.some((r) => DOUBTFUL.includes(r)) ?? false
+/** The suggestion cannot be relied on: the card has to be picked, never agreed to with a tick. */
+const DOUBTFUL: readonly ReasonCode[] = ['RARITY_MISMATCH', 'OTHER_RARITY_STATED', 'RARITY_CONFLICT', 'CARD_NAME_MISMATCH', 'MULTIPLE_CARD_NAMES']
+const unsure = (check: PastePreviewItem): boolean => check.doubtful || check.reasons.some((r) => DOUBTFUL.includes(r))
+export const isDoubtful = (row: PasteRow): boolean => row.check !== null && unsure(row.check)
 
 /** Takes in what the server found. What the owner has decided stays. */
 export function applyCheck(row: PasteRow, check: PastePreviewItem): void {
   row.check = check
   if (row.touched) return
   const accepted = check.verdict === 'accepted'
-  row.cardId = accepted ? check.cardId : check.candidates.length === 1 ? check.candidates[0]!.id : null
+  row.cardId = accepted ? check.cardId : check.candidates.length === 1 && !unsure(check) ? check.candidates[0]!.id : null
   row.grade = check.grade
-  row.choice = accepted && row.cardId && row.grade ? 'sale' : check.verdict === 'rejected' ? 'dismiss' : null
+  row.choice = accepted && row.cardId && row.grade && !isClashed(row) ? 'sale' : check.verdict === 'rejected' ? 'dismiss' : null
 }
 
 export const cardsOf = (row: PasteRow): CardSummary[] => {
@@ -207,10 +247,15 @@ export function dateError(soldOn: string, today: string | null): FieldError | nu
   return today && soldOn > today ? { field: 'soldOn', code: 'FUTURE_DATE', value: soldOn } : null
 }
 
-/** What keeps a row from being sent, wherever it goes: the site stores no row without a date and a price. */
+export type PasteFate = 'sale' | 'review' | 'dismiss' | 'leave'
+/** Where a row ends up. A skipped one without a price is not worth asking for it: it is left out this time. */
+export const fateOf = (row: PasteRow): PasteFate => row.choice === 'dismiss' && priceOf(row) === null ? 'leave' : row.choice ?? 'review'
+
+/** What keeps a row from being sent. The site stores no row without a date and a price; a skipped one gets today. */
 export function rowErrors(row: PasteRow, today: string | null): FieldError[] {
-  if (!isOpen(row) || row.choice === 'leave') return []
+  if (!isOpen(row) || fateOf(row) === 'leave') return []
   const errors = row.errors.slice()
+  if (row.choice === 'dismiss' && today) return errors
   const add = (e: FieldError | null) => {
     if (e && !errors.some((x) => x.field === e.field)) errors.push(e)
   }
@@ -222,7 +267,19 @@ export function rowErrors(row: PasteRow, today: string | null): FieldError[] {
 /** Nothing says that it was sold: an asking price must not become a sale, now or from the queue later. */
 export function needsSoldWord(row: PasteRow, pages: readonly PastePage[]): boolean {
   return isOpen(row) && (row.choice === 'sale' || row.choice === null) && !row.listing.soldStated
-    && !pages.some((p) => p.soldConfirmed && row.pages.includes(p.id))
+    && !pages.some((p) => p.soldWord.includes(row.id) && row.pages.includes(p.id))
+}
+
+/** The rows of a page that the owner has to vouch for, listed so that it is seen what is vouched for. */
+export const unsaidOf = (rows: readonly PasteRow[], pageId: number): PasteRow[] =>
+  rows.filter((r) => isOpen(r) && (r.choice === 'sale' || r.choice === null) && !r.listing.soldStated && r.pages.includes(pageId))
+
+export function giveSoldWord(draft: PasteDraft, pageId: number, given: boolean): void {
+  const ids = unsaidOf(draft.rows, pageId).map((r) => r.id)
+  for (const page of draft.pages) {
+    if (!given) page.soldWord = page.soldWord.filter((id) => !ids.includes(id))
+    else if (page.id === pageId) page.soldWord = [...new Set([...page.soldWord, ...ids])]
+  }
 }
 
 // ---------- decisions ----------
@@ -252,18 +309,21 @@ function settle(row: PasteRow, field: string) {
 }
 
 export function setDate(row: PasteRow, soldOn: string, soldOnApprox: boolean): void {
-  Object.assign(row, { soldOn, soldOnApprox: soldOn !== '' && soldOnApprox, sharedDate: false })
+  Object.assign(row, { soldOn, soldOnApprox: soldOn !== '' && soldOnApprox, sharedDate: false, ownDate: soldOn !== '' })
   row.errors = row.errors.filter((e) => e.field !== 'soldOn')
 }
 
-/** Rows whose page gave no date, unless the owner has given one of their own. */
-export const undated = (rows: readonly PasteRow[]): PasteRow[] => rows.filter((r) => isOpen(r) && r.choice !== 'leave' && (!r.soldOn || r.sharedDate))
+/** Rows whose page gave no date, unless the owner has given one of their own. Skipped ones need none, and
+ * where two pastes gave different days, one day for all is no answer. */
+export const undated = (rows: readonly PasteRow[]): PasteRow[] =>
+  rows.filter((r) => isOpen(r) && r.choice !== 'leave' && r.choice !== 'dismiss' && !r.clash.date && (!r.soldOn || r.sharedDate))
 
 export function shareDate(rows: readonly PasteRow[], soldOn: string): number {
   const targets = undated(rows)
   for (const row of targets) {
     setDate(row, soldOn, true)
     row.sharedDate = true
+    row.ownDate = false
   }
   return targets.length
 }
@@ -278,7 +338,7 @@ export function newGround(rows: readonly PasteRow[]): PastePlatform[] {
 export interface PasteTotals { sale: number, review: number, dismiss: number, leave: number }
 export function pasteTotals(rows: readonly PasteRow[]): PasteTotals {
   const totals: PasteTotals = { sale: 0, review: 0, dismiss: 0, leave: 0 }
-  for (const row of rows) if (isOpen(row)) totals[row.choice ?? 'review']++
+  for (const row of rows) if (isOpen(row)) totals[fateOf(row)]++
   return totals
 }
 
@@ -302,14 +362,16 @@ export const previewBody = (rows: readonly PasteRow[], today: string | null) => 
 
 export type PasteList = 'sales' | 'reviews' | 'dismissed'
 /** `sent` tells which row an error of the answer is about. Call only when no row has an error. */
-export function recordBody(rows: readonly PasteRow[]): { body: PasteRecordInput, sent: Record<PasteList, PasteRow[]> } {
+export function recordBody(rows: readonly PasteRow[], today: string | null): { body: PasteRecordInput, sent: Record<PasteList, PasteRow[]> } {
   const open = rows.filter(isOpen)
   const sent = {
     sales: open.filter((r) => r.choice === 'sale'),
     reviews: open.filter((r) => r.choice === null),
-    dismissed: open.filter((r) => r.choice === 'dismiss'),
+    dismissed: open.filter((r) => fateOf(r) === 'dismiss'),
   }
   const plain = (row: PasteRow) => ({ ...listOf(row), priceJpy: priceOf(row)! })
+  // Only so that it is remembered as skipped; the day is never shown as a sale.
+  const skipped = (row: PasteRow) => ({ ...plain(row), ...(today && dateError(row.soldOn, today) ? { soldOn: today, soldOnApprox: true } : null) })
   return {
     sent,
     body: {
@@ -317,10 +379,14 @@ export function recordBody(rows: readonly PasteRow[]): { body: PasteRecordInput,
       isDemo: false,
       sales: sent.sales.map((r): PasteSaleInput => ({ ...plain(r), cardId: r.cardId!, grade: r.grade! })),
       reviews: sent.reviews.map(plain),
-      dismissed: sent.dismissed.map(plain),
+      dismissed: sent.dismissed.map(skipped),
     },
   }
 }
+
+/** A row that the keyboard should stop at next: not decided, or decided with something only it can give. */
+export const needsWork = (row: PasteRow): boolean =>
+  isOpen(row) && (row.choice === null || (row.choice === 'sale' && (priceOf(row) === null || isClashed(row))))
 
 /** The first readable card number of a title, for the link that adds a missing card. */
 export function titleNumber(title: string): string | null {

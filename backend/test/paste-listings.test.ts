@@ -2,26 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { isPasteListingId, listingUrl, readPaste } from '../src/core/paste-listings.ts';
 import type { PastedListing, PasteToken } from '../src/core/paste-listings.ts';
+import { html } from './helpers/paste-html.ts';
 
 // Invented samples. No real page of any platform has been checked yet; replace these once we have some.
 
 const now = new Date('2026-12-25T15:00:00+09:00');
 
-const BLOCK = /^(?:div|p|li|ul|ol|h[1-6]|table|tr|td|th|dl|dt|dd|section|header|footer|br)$/;
-/** A tiny stand-in for the page's DOMParser: enough for the well-formed samples below. */
-function html(source: string): PasteToken[] {
-  const tokens: PasteToken[] = [];
-  for (const m of source.matchAll(/<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/g)) {
-    const [, close, tag = '', attributes = '', text] = m;
-    if (text !== undefined) {
-      if (text.trim() !== '') tokens.push({ type: 'text', text });
-    } else if (tag === 'a') {
-      tokens.push(close ? { type: 'endlink' } : { type: 'link', href: /href="([^"]*)"/.exec(attributes)?.[1] ?? '' });
-    } else if (tag === 'img') tokens.push({ type: 'image', alt: /alt="([^"]*)"/.exec(attributes)?.[1] ?? '' });
-    else if (BLOCK.test(tag)) tokens.push({ type: 'break' });
-  }
-  return tokens;
-}
 const read = (source: string) => readPaste(html(source), { now });
 const one = (source: string): PastedListing => {
   const { listings } = read(source);
@@ -92,6 +78,7 @@ describe('Mercari', () => {
         { platformId: 'mercari', listingId: 'm103', url: `${M}m103`, title: '極光の毛糸大蛇 ARS10+', priceJpy: 45000, soldOn: null, soldOnApprox: false, soldStated: false },
       ],
       unreadable: 0,
+      onSale: 0,
       problem: null,
     });
   });
@@ -115,7 +102,9 @@ describe('Mercari', () => {
     assert.deepEqual(r.listings.map((l) => l.listingId), ['m2']);
   });
   it('does not join a like count to the price', () => {
-    assert.equal(one(`<a href="${M}m1"><div>占い猫 PSA10</div><span>3</span><span>5,000</span><span>円</span></a>`).priceJpy, 5000);
+    const like = (inner: string) => one(`<a href="${M}m1"><div>占い猫 PSA10</div>${inner}</a>`).priceJpy;
+    assert.equal(like('<div>3</div><div><span>5,000</span><span>円</span></div>'), 5000);
+    assert.equal(like('<span>3</span><span>5,000</span><span>円</span>'), null);
   });
   it('does not take another currency for yen', () => {
     assert.equal(one(`<a href="${M}m1"><div>占い猫 PSA10</div><div>NT$ 5,000</div></a>`).priceJpy, null);
@@ -128,12 +117,12 @@ describe('Yahoo! Auctions', () => {
     <div><a href="https://auctions.yahoo.co.jp/seller/abc">出品者 とても長い名前のカード専門店 PSA10多数</a><span>評価 99.8%</span></div></div></li>`;
   const closed = `<div>落札相場</div><div>最低 500円 平均 9,000円 最高 90,000円</div><ul>
     ${row('x1000001', '【送料無料】星砂の時計竜 PSA10', '<dl><dt>落札</dt><dd>15,000円</dd><dt>開始</dt><dd>1,000円</dd></dl><span>入札</span><span>12</span><div>終了</div><div>12/24 21:35</div>')}
-    ${row('x1000002', '霧灯書庫の番人 ARS10', '<span>落札</span><span>8,000円</span><span>開始</span><span>8,000円</span><div>終了 01/03 09:00</div>')}
+    ${row('x1000002', '霧灯書庫の番人 ARS10', '<span>落札</span><span>8,000円</span><span>開始</span><span>8,000円</span><div>終了 02/03 09:00</div>')}
     </ul><div>関連する商品</div><div>おすすめ 700円</div>`;
   it('reads closed auctions', () => {
     const { listings } = read(closed);
     assert.deepEqual(brief(closed), [
-      ['x1000001', '星砂の時計竜 PSA10', 15000, '2026-12-24'], ['x1000002', '霧灯書庫の番人 ARS10', 8000, '2026-01-03'],
+      ['x1000001', '星砂の時計竜 PSA10', 15000, '2026-12-24'], ['x1000002', '霧灯書庫の番人 ARS10', 8000, '2026-02-03'],
     ]);
     assert.ok(listings.every((l) => l.soldStated));
     // Without a year, most of a year back is no longer certain.
@@ -145,9 +134,9 @@ describe('Yahoo! Auctions', () => {
       ['a1', '占い猫 PSA10', 3000, '2026-12-20'], ['a2', '時計竜 PSA9', 4000, '2026-12-21'],
     ]);
   });
-  it('gives no price for a running auction', () => {
-    const l = one(row('x1', '占い猫 PSA10', '<span>現在</span><span>1,000円</span><span>即決</span><span>5,000円</span><button>今すぐ落札</button><div>残り 3日</div>'));
-    assert.deepEqual([l.priceJpy, l.soldOn, l.soldStated], [null, null, false]);
+  it('leaves out a running auction', () => {
+    const r = read(row('x1', '占い猫 PSA10', '<span>現在</span><span>1,000円</span><span>即決</span><span>5,000円</span><button>今すぐ落札</button><div>残り 3日</div>'));
+    assert.deepEqual([r.listings, r.onSale], [[], 1]);
   });
   it('keeps the text of a flea-market item apart', () => {
     assert.deepEqual(brief(`<ul>${row('x1', '占い猫 PSA10', '落札 1,000円')}
@@ -165,7 +154,8 @@ describe('SNKRDUNK', () => {
       <li><a href="${S}77/used/1002"><p>星砂の時計竜 TDGS-JP999</p><p>¥70,000</p><p>PSA9</p></a><a href="${S}77">商品を見る</a><p>2日前</p></li></ul>`);
     assert.deepEqual(r.listings.map((l) => [l.listingId, l.title, l.priceJpy, l.soldOn, l.soldOnApprox, l.soldStated]), [
       ['77-1001', '星砂の時計竜 TDGS-JP999', 88000, '2026-12-20', true, true],
-      ['77-1002', '星砂の時計竜 TDGS-JP999', 70000, '2026-12-23', true, false],
+      // "2 days ago" may be when it was offered.
+      ['77-1002', '星砂の時計竜 TDGS-JP999', 70000, null, false, false],
     ]);
   });
 });
@@ -179,7 +169,7 @@ describe('text between two items', () => {
     assert.deepEqual(brief(page([`${a}<p>¥1,000</p>`, b])).map((l) => l[2]), [1000, null]);
   });
   it('belongs to the item below when the page is written that way', () => {
-    assert.deepEqual(brief(page([`<p>¥1,000</p>${a}`, `<p>¥2,000</p>${b}`])).map((l) => l[2]), [1000, 2000]);
+    assert.deepEqual(brief('<h1>検索結果</h1><p>2件</p>' + page([`<p>¥1,000</p>${a}`, `<p>¥2,000</p>${b}`])).map((l) => l[2]), [1000, 2000]);
   });
   it('is not guessed when the selection was cut at both ends', () => {
     assert.deepEqual(brief(`<p>¥500</p>${a}<p>¥1,000</p>${b}`).map((l) => l[2]), [null, null]);
@@ -195,10 +185,10 @@ describe('prices', () => {
   const price = (rest: string) => one(`<div><a href="${M}m1">占い猫 PSA10</a><div>${rest}</div></div>`).priceJpy;
   const cases: [string, number | null][] = [
     ['¥1,234', 1234], ['￥1234', 1234], ['１，２３４円', 1234], ['1,234 円(税込)', 1234], ['¥<br>1,234', 1234], ['1,234<br>円', 1234],
-    ['¥1,234 送料 ¥800', 1234], ['送料込み 1,234円', 1234], ['送料<br>800円<br>落札価格<br>1,234円', 1234],
-    ['割引前 ¥2,000 ¥1,234', 1234], ['¥1,234 500円OFFクーポン', 1234], ['1,234円で落札 開始 1円', 1234],
-    ['¥2,000 ¥1,234', null], ['¥1,234 - SOLD', 1234], ['¥300 - ¥999', null], ['開始 1円 落札 1,234円', 1234], ['1.5万円', null], ['¥1.5万', null], ['300円〜999円', null], ['現在 1,000円', null],
-    ['現在 1,000円 落札されました', 1000], ['¥0', null], ['¥99999999999', null], ['¥9,999,999,999', null], ['1,234', null], ['$1,234', null],
+    ['¥1,234 送料 ¥800', null], ['送料込み 1,234円', null], ['送料<br>800円<br>落札価格<br>1,234円', 1234],
+    ['割引前 ¥2,000 ¥1,234', null], ['¥1,234 500円OFFクーポン', null], ['1,234円で落札 開始 1円', 1234],
+    ['¥2,000 ¥1,234', null], ['¥1,234 - SOLD', 1234], ['¥300 - ¥999', null], ['開始 1円 落札 1,234円', 1234], ['1.5万円', null], ['¥1.5万', null], ['300円〜999円', null], 
+    ['現在 1,000円 落札されました', null], ['¥0', null], ['¥99999999999', null], ['¥9,999,999,999', null], ['1,234', null], ['$1,234', null],
     ['落札 1,000円 落札 2,000円', null],
   ];
   for (const [rest, want] of cases) it(rest, () => assert.equal(price(rest), want));
@@ -212,12 +202,12 @@ describe('dates', () => {
   const cases: [string, string | null][] = [
     ['終了 2026/12/24 21:35', '2026-12-24'], ['終了日時:2026年12月24日(木) 21時35分', '2026-12-24'], ['落札日<br>2026.12.24', '2026-12-24'],
     ['12/24 21:35 終了', '2026-12-24'], ['開始 12/17 21:35 終了 12/24 21:35', '2026-12-24'], ['12/17 開始 12/24 終了', '2026-12-24'],
-    ['終了 12/25 14:59', '2026-12-25'], ['終了 12/25 15:01', null], ['終了 12/26 10:00', '~2025-12-26'], ['終了予定 12/24 21:35', null],
+    ['終了 12/25 14:59', '2026-12-25'], ['終了 12/25 15:01', null], ['終了 12/26 10:00', null],
     ['12/24 21:35', '~2026-12-24'], ['12月24日', '~2026-12-24'], ['2026-12-24', '~2026-12-24'], ['12/24', null], ['9/10', null],
     ['終了 2026/12/26', null], ['終了 2026/02/30', null], ['終了 13/40', null],
-    ['3時間前', '~2026-12-25'], ['3時間前に売れました', '2026-12-25'], ['14時間前に落札', '2026-12-25'], ['15時間前に落札', '~2026-12-25'],
-    ['2日前', '~2026-12-23'], ['2日前に落札', '~2026-12-23'], ['1週間前', '~2026-12-18'], ['昨日', null], ['昨日 落札', '~2026-12-24'], ['落札 昨日', '~2026-12-24'],
-    ['1か月前', null], ['2ヶ月前', null], ['1年前', null], ['2日前に更新', null], ['出品日 12/20 10:00', null], ['残り 2日', null], ['2日前後で発送', null],
+    ['3時間前', null], ['3時間前に売れました', '~2026-12-25'], ['14時間前に落札', '~2026-12-25'], ['15時間前に落札', '~2026-12-25'],
+    ['2日前', null], ['2日前に落札', '~2026-12-23'], ['1週間前', null], ['昨日', null], ['昨日 落札', '~2026-12-24'], ['落札 昨日', '~2026-12-24'],
+    ['1か月前', null], ['2ヶ月前', null], ['1年前', null], ['2日前に更新', null], ['出品日 12/20 10:00', null], ['2日前後で発送', null],
     ['終了 12/20 10:00<br>終了 12/21 10:00', null], ['', null],
   ];
   for (const [rest, want] of cases) it(rest || '(none)', () => assert.equal(date(rest), want));
@@ -238,8 +228,8 @@ describe('titles', () => {
     ['<p>占い猫 PSA10</p><p>なまえがとてもとても長い出品者さんのお店</p><p>★★★★★ (123)</p><p>いいね! 45</p>', '占い猫 PSA10'],
   ];
   for (const [inner, want] of cases) it(inner, () => assert.equal(title(inner), want));
-  it('takes the price written in the same line', () => {
-    assert.equal(one(`<a href="${M}m1">占い猫 PSA10 ¥15,000</a>`).priceJpy, 15000);
+  it('takes no price from the title', () => {
+    assert.equal(one(`<a href="${M}m1">占い猫 PSA10 ¥15,000</a>`).priceJpy, null);
     assert.equal(one(`<a href="${M}m1">1円スタート 占い猫 PSA10</a>`).priceJpy, null);
   });
   it('is at most 1000 characters without half a surrogate pair', () => {

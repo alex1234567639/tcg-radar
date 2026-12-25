@@ -32,6 +32,8 @@ export const REASON_TEXT: Record<ReasonCode | 'HELD_BY_OWNER', string> = {
   CARD_NUMBER_NOT_FOUND: '標題沒有卡號',
   CARD_NUMBER_UNCERTAIN: '卡號不完整或寫法不確定',
   CARD_NUMBER_UNKNOWN: '站上沒有這個卡號',
+  CARD_NAME_MISMATCH: '標題寫的是另一張卡的卡名，和卡號對不上',
+  MULTIPLE_CARD_NAMES: '標題有兩張以上的卡名，可能是組合',
   MULTIPLE_CARD_NUMBERS: '標題有兩個以上的卡號',
   MULTIPLE_RARITIES: '這個卡號有浮雕也有雷射，標題看不出是哪一種',
   RARITY_NOT_STATED: '標題沒寫稀有度，而這個卡號可能還有別的稀有度',

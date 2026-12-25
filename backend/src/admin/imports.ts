@@ -4,11 +4,12 @@ import type { PoolClient } from 'pg';
 import { lookupPrints, parseCardNumber, type CardCatalogue } from '../core/card-number.ts';
 import { importSalesCsv, MAX_ROW_ERRORS, type ImportRow, type RowError } from '../core/import-csv.ts';
 import { parseTitle } from '../core/parse-title.ts';
+import { buildCardNameIndex, checkCardName, type CardNameIndex } from '../core/suggest-cards.ts';
 import { envelope, type AppContext } from '../http/context.ts';
 import { ApiError } from '../http/errors.ts';
 import { requireSession } from './auth.ts';
 import {
-  audit, insertReviews, insertSales, loadCatalogue, lockSaleWrites, transaction, type NewReview, type NewSale,
+  audit, insertReviews, insertSales, loadCatalogue, loadNamedCards, lockSaleWrites, transaction, type NewReview, type NewSale,
 } from './db.ts';
 import { choice, encodeCursor, invalid, isId, isListingId, isStorableUrl, page, type Query } from './input.ts';
 import { MAX_CSV_BYTES, readMultipart } from './upload.ts';
@@ -56,7 +57,13 @@ function findPrint(catalogue: CardCatalogue, card: NonNullable<ImportRow['card']
 }
 
 /** Decides where every usable row goes. Nothing is written here. */
-function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, catalogue: CardCatalogue, isDemo: boolean) {
+function sortRows(
+  rows: readonly ImportRow[],
+  existing: ReadonlySet<string>,
+  catalogue: CardCatalogue,
+  names: CardNameIndex,
+  isDemo: boolean,
+) {
   const sales: { row: ImportRow; sale: NewSale }[] = [];
   const reviews: { row: ImportRow; review: NewReview }[] = [];
   // One error per row; rows are in file order, so the kept ones are the first.
@@ -94,7 +101,7 @@ function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, cat
       }
       continue;
     }
-    const result = parseTitle(row.title!, catalogue);
+    const result = checkCardName(row.title!, parseTitle(row.title!, catalogue), names);
     if (result.verdict === 'accepted') {
       const { cardPrintId, gradingCompany, grade } = result;
       sales.push({ row, sale: { ...common, cardPrintId, gradingCompany, grade, importBatchId: null } });
@@ -131,6 +138,7 @@ async function runImport(db: PoolClient, ctx: AppContext, upload: Upload, github
     parsed.rows,
     await existingListings(db, parsed.rows),
     await loadCatalogue(db),
+    buildCardNameIndex(await loadNamedCards(db)),
     upload.isDemo,
   );
   const rowErrors: ImportRowError[] = [...parsed.rowErrors, ...sorted.errors]

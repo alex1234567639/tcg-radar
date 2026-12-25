@@ -8,7 +8,7 @@ import { parseImportDate } from '../core/import-csv.ts';
 import { formatGradeToken } from '../core/list-query.ts';
 import { parseTitle } from '../core/parse-title.ts';
 import { isPasteListingId, listingUrl, PASTE_PLATFORMS, type PastePlatform } from '../core/paste-listings.ts';
-import { buildCardNameIndex, suggestCards } from '../core/suggest-cards.ts';
+import { buildCardNameIndex, checkCardName, suggestCards, type CardNameIndex } from '../core/suggest-cards.ts';
 import type { ParseResult } from '../core/types.ts';
 import { envelope, type AppContext } from '../http/context.ts';
 import { ApiError } from '../http/errors.ts';
@@ -182,7 +182,7 @@ async function preview(ctx: AppContext, raw: unknown) {
   const [states, catalogue, named] = await Promise.all([listingStates(db, rows), loadCatalogue(db), loadNamedCards(db)]);
   const names = buildCardNameIndex(named);
   const items = rows.map((row, i) => {
-    const parsed = parseTitle(row.title, catalogue);
+    const parsed = checkCardName(row.title, parseTitle(row.title, catalogue), names);
     const suggested = suggestCards(row.title, parsed, catalogue, names);
     const cardId = parsed.verdict === 'accepted' ? parsed.cardPrintId : null;
     // The certain card is always among the candidates, and first.
@@ -196,21 +196,23 @@ async function preview(ctx: AppContext, raw: unknown) {
       cardId,
       ids: ids.slice(0, MAX_CANDIDATES),
       matchedBy: cardId === null ? suggested.matchedBy : 'number',
+      doubtful: suggested.doubtful,
     };
   });
   const cards = await cardSummaries(db, [...new Set(items.flatMap((item) => item.ids))]);
   return {
-    items: items.map(({ ids, matchedBy, ...item }) => ({
+    items: items.map(({ ids, matchedBy, doubtful, ...item }) => ({
       ...item,
       candidates: ids.map((id) => cards.get(id)).filter((c): c is CardSummary => c !== undefined),
       matchedBy,
+      doubtful,
     })),
   };
 }
 
 /** A queued or dismissed row, with the parser's reading made here rather than taken from the browser. */
-function toReview(row: Row, catalogue: CardCatalogue, isDemo: boolean): NewReview {
-  const result: ParseResult = parseTitle(row.title, catalogue);
+function toReview(row: Row, catalogue: CardCatalogue, names: CardNameIndex, isDemo: boolean): NewReview {
+  const result: ParseResult = checkCardName(row.title, parseTitle(row.title, catalogue), names);
   const { gradingCompany, grade, cardNumber, rarity, cardPrintId } = result;
   return {
     platformId: row.platformId,
@@ -280,6 +282,7 @@ async function record(
 
   const now = ctx.now();
   const catalogue = await loadCatalogue(db);
+  const names = buildCardNameIndex(await loadNamedCards(db));
   const count = (list: List) => rows.filter((r) => r.list === list).length;
   const counts = { acceptedRows: count('sales'), reviewRows: count('reviews'), rejectedRows: count('dismissed') };
   const batch = await db.query<{ id: string }>(
@@ -303,7 +306,7 @@ async function record(
     isDemo,
     importBatchId: id,
   }));
-  const reviews = rows.filter((r) => r.list !== 'sales').map((r) => toReview(r, catalogue, isDemo));
+  const reviews = rows.filter((r) => r.list !== 'sales').map((r) => toReview(r, catalogue, names, isDemo));
   const inserted = await insertSales(db, sales);
   const queued = await insertReviews(db, reviews, id, now);
   // Only a writer that ignores the lock could cause this.
