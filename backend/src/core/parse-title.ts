@@ -53,6 +53,13 @@ function checkLot(text: string, out: Findings): void {
 const FAKE = /レプリカ(?!ント)|(?<![ァ-ヶー])オリカ(?!ルコス)|オリジナルカード|プロキシ|偽物|模造|コピー(?:カード|品)|自作|復刻|リプリント|海賊版|PROXY|REPLICA|ORICA|REPRINT/g;
 const REPRINTED = /(?<!未)再録(?!\s*(?:なし|無し|無|され|ありません))/;
 
+// The 2026 "manga style" cards share their names with cards worth up to a hundred times as much, and
+// sellers leave their numbers out.
+const MANGA_STYLE = /(?:マンガ|漫画)\s*(?:スタイル|風|版)|MANGA[ -]?STYLE|(?:ART ?WORK|アートワーク)\s*(?:DUEL|デュエル)\s*(?:SET|セット)|原作絵/;
+
+/** Whether the title names a later printing of a card. Expects normalized text. */
+export const namesLaterPrinting = (text: string): boolean => MANGA_STYLE.test(text);
+
 const FOREIGN = /英語版|英版|北米版|米国版|欧州版|アジア版|海外版|韓国版|韓国語|中国版|中国語|ENGLISH|KOREAN/g;
 const FOREIGN_MAYBE = /英語(?!版)|アジア(?!版)|(?<![A-Z0-9])1ST ?ED/;
 
@@ -60,7 +67,7 @@ const NOT_A_CARD = /空ケース|(?:ケース|ラベル|写真|画像)のみ|用
 
 function checkKind(text: string, out: Findings): void {
   flag(text, FAKE, () => out.reject.add('COUNTERFEIT_OR_REPRINT'), () => out.review.add('POSSIBLE_REPRINT'));
-  if (REPRINTED.test(text)) out.review.add('POSSIBLE_REPRINT');
+  if (REPRINTED.test(text) || namesLaterPrinting(text)) out.review.add('POSSIBLE_REPRINT');
   flag(text, FOREIGN, () => out.reject.add('NON_JAPANESE_EDITION'), () => out.review.add('POSSIBLE_NON_JAPANESE'));
   if (FOREIGN_MAYBE.test(text)) out.review.add('POSSIBLE_NON_JAPANESE');
   if (NOT_A_CARD.test(text)) out.reject.add('NOT_A_CARD');

@@ -106,6 +106,10 @@ describe('doubtful suggestions', () => {
   doubtful.push(...[
     '25th', 'QC', 'クォーターセンチュリー', 'クオーターセンチュリー', 'プレミアムゴールド', 'ミレニアムレア', 'ステンレス', 'オーバーフレーム', 'GMR', 'パラ', 'スーパー', 'ホロ 傷あり スーレア',
   ].map((w) => `霧灯書庫の番人 ${w} PSA10`));
+  // The wording of real listings of the 2026 cards.
+  doubtful.push(...[
+    'マンガスタイル モノクロ', '(マンガスタイル カラー版) UL', 'MANGA STYLE', 'ORIGINAL ARTWORK DUEL SET', 'オリジナルアートワークデュエルセット', '原作絵',
+  ].map((w) => `【PSA10】霧灯書庫の番人 ${w} レリーフ 遊戯王`));
   for (const title of doubtful) {
     it(title, () => {
       const s = cards(title);
