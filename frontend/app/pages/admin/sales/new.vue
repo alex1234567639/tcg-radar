@@ -12,6 +12,7 @@ const emptyDraft = (keep: Partial<Draft> = {}): Draft => ({
 
 const { call } = useAdminApi()
 const site = useSiteState()
+const back = useSaleListAddress()
 const { data: platforms, error: platformsError, refresh } = useAdminGet<AdminPlatformsData>('/admin/platforms')
 const active = computed(() => (platforms.value?.items ?? []).filter((p) => p.isActive))
 
@@ -20,7 +21,7 @@ const form = useState<Draft>('adminSaleDraft', () => emptyDraft())
 const saved = useState<Saved[]>('adminSaleSaved', () => [])
 
 const errors = ref<FieldError[]>([])
-const notice = ref<{ kind: 'ok' | 'bad', text: string, review?: string } | null>(null)
+const notice = ref<{ kind: 'ok' | 'bad', text: string, to?: { label: string, path: string } } | null>(null)
 const messageEl = useTemplateRef<HTMLElement>('messageEl')
 onRelogin(() => {
   if (notice.value?.text === EXPIRED_TEXT) notice.value.text = RELOGGED_TEXT
@@ -47,15 +48,6 @@ for (const [key, field] of Object.entries(FIELDS)) {
   watch(() => form.value[key as keyof typeof FIELDS], () => clear(field))
 }
 watch(() => form.value.platformId, () => clear('listingId'))
-
-const price = computed(() => readPrice(form.value.price))
-
-async function choose(card: CardSummary | null) {
-  form.value.card = card
-  form.value.cardId = card?.id ?? null
-  await nextTick()
-  document.getElementById(card ? 'f-grade' : 'f-cardId')?.focus()
-}
 
 async function fail(list: FieldError[]) {
   errors.value = list
@@ -96,7 +88,7 @@ async function submit() {
       notice.value = {
         kind: 'bad',
         text: `沒有新增：${platformName(body.platformId)} 的商品編號 ${body.listingId} 正在待審。請在那一筆核准或略過，同一筆不能計入兩次。`,
-        review: detail.reviewId,
+        to: { label: `看待審 #${detail.reviewId}`, path: `/admin/reviews?id=${detail.reviewId}` },
       }
       await nextTick()
       // The message holds the link; on a phone it is far above the field.
@@ -107,7 +99,8 @@ async function submit() {
     errors.value = [{ field: 'listingId', code: 'DUPLICATE_LISTING', value: body.listingId }]
     notice.value = {
       kind: 'bad',
-      text: `沒有新增：${platformName(body.platformId)} 的商品編號 ${body.listingId} 已經有成交${detail?.saleId ? ` #${detail.saleId}` : ''}。同一個商品編號只能有一筆。`,
+      text: `沒有新增：${platformName(body.platformId)} 的商品編號 ${body.listingId} 已經有成交，同一個商品編號只能有一筆。`,
+      to: detail?.saleId ? { label: `看成交 #${detail.saleId}`, path: `/admin/sales/${detail.saleId}` } : undefined,
     }
     await nextTick()
     document.getElementById('f-listingId')?.focus()
@@ -122,60 +115,16 @@ const platformName = (id: string) => platforms.value?.items.find((p) => p.id ===
 
 <template>
   <div>
+    <p><NuxtLink class="crumb" :to="back"><AppIcon name="left" small />成交紀錄</NuxtLink></p>
     <h1>手動新增成交</h1>
     <div class="ad-split">
       <form ref="formEl" novalidate @submit.prevent="submit">
         <div class="ad-live" role="status">
-          <p v-if="message" ref="messageEl" class="ad-box" :class="message.kind" tabindex="-1"><AppIcon :name="message.kind === 'ok' ? 'check' : 'warn'" /><span>{{ message.text }}<NuxtLink v-if="'review' in message && message.review" class="lnk ad-tap ad-go" :to="`/admin/reviews?id=${message.review}`">看待審 #{{ message.review }}</NuxtLink></span></p>
+          <p v-if="message" ref="messageEl" class="ad-box" :class="message.kind" tabindex="-1"><AppIcon :name="message.kind === 'ok' ? 'check' : 'warn'" /><span>{{ message.text }}<NuxtLink v-if="'to' in message && message.to" class="lnk ad-tap ad-go" :to="message.to.path">{{ message.to.label }}</NuxtLink></span></p>
         </div>
         <AdminFailure v-if="platformsError" what="平台清單" :error="platformsError" @retry="refresh()" />
 
-        <AdminField v-if="form.card" label="卡片" name="cardId" group :error="errorOf('cardId')">
-          <div class="ad-chosen">
-            <AdminCard :card="form.card" />
-            <button type="button" class="btn" @click="choose(null)">換一張</button>
-          </div>
-        </AdminField>
-        <AdminField v-else v-slot="f" label="卡片" name="cardId" :error="errorOf('cardId')">
-          <AdminCardPicker :id="f.id" :describedby="f.describedby" :invalid="f.invalid" @pick="choose" />
-        </AdminField>
-
-        <AdminField v-slot="f" label="公司與分數" name="grade" group :error="errorOf('grade')">
-          <AdminGradePicker :id="f.id" v-model="form.grade" name="grade" />
-        </AdminField>
-
-        <AdminField v-slot="f" label="成交日" name="soldOn" :error="errorOf('soldOn')">
-          <input :id="f.id" v-model="form.soldOn" class="ad-i date" type="date" min="1999-01-01" :max="site.today ?? undefined" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
-        </AdminField>
-
-        <AdminField v-slot="f" label="價格" name="priceJpy" :error="errorOf('priceJpy')">
-          <span class="ad-price">
-            <input :id="f.id" v-model="form.price" class="ad-i" type="text" inputmode="numeric" autocomplete="off" placeholder="198000" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
-            <output :for="f.id" :class="price ? 'yen' : 'sub'">{{ price ? formatYen(price) : '日圓' }}</output>
-          </span>
-        </AdminField>
-
-        <AdminField v-slot="f" label="平台" name="platformId" :error="errorOf('platformId')">
-          <span class="sel">
-            <select :id="f.id" v-model="form.platformId" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
-              <option value="" disabled>選擇平台</option>
-              <option v-for="p in active" :key="p.id" :value="p.id">{{ p.name }}</option>
-            </select>
-            <AppIcon name="down" />
-          </span>
-        </AdminField>
-
-        <AdminField v-slot="f" label="商品編號" name="listingId" :error="errorOf('listingId')">
-          <input :id="f.id" v-model="form.listingId" class="ad-i" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="200" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
-        </AdminField>
-
-        <AdminField v-slot="f" label="網址" name="url" :error="errorOf('url')">
-          <input :id="f.id" v-model="form.url" class="ad-i" type="url" autocomplete="off" spellcheck="false" maxlength="2000" placeholder="https://" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
-        </AdminField>
-
-        <AdminField v-slot="f" label="原標題" name="title" optional :error="errorOf('title')">
-          <input :id="f.id" v-model="form.title" class="ad-i" type="text" autocomplete="off" maxlength="1000" :aria-describedby="f.describedby" :aria-invalid="f.invalid">
-        </AdminField>
+        <AdminSaleFields :form="form" :error-of="errorOf" :platforms="active" />
 
         <AdminField v-slot="f" label="資料種類" name="isDemo" group :error="errorOf('isDemo')">
           <AdminDatasetPicker :id="f.id" v-model="form.isDemo" name="isDemo" />
@@ -194,7 +143,7 @@ const platformName = (id: string) => platforms.value?.items.find((p) => p.id ===
           <li v-for="s in saved" :key="s.sale.id" class="ad-saved" :class="{ hit: s.sale.id === duplicateOf }">
             <AdminCard :card="s.card" />
             <p><b class="yen">{{ formatYen(s.sale.priceJpy) }}</b> <b>{{ formatGradeLabel(s.sale.grade) }}</b> <AdminDatasetTag :is-demo="s.sale.isDemo" /></p>
-            <p class="sub">{{ formatDate(s.sale.soldOn, site.today) }}　{{ s.sale.platform.name }}　<span class="ad-brk">{{ s.listingId }}</span>　成交 #{{ s.sale.id }}</p>
+            <p class="sub">{{ formatDate(s.sale.soldOn, site.today) }}　{{ s.sale.platform.name }}　<span class="ad-brk">{{ s.listingId }}</span>　<NuxtLink class="lnk ad-tap" :to="`/admin/sales/${s.sale.id}`">修改 #{{ s.sale.id }}</NuxtLink></p>
           </li>
         </ul>
       </section>

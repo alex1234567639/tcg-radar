@@ -301,6 +301,22 @@
 ```
 201 回傳 `Sale`。422 的 `details` 每項為 `{ "field", "code", "value" }`，`code` 沿用 CSV 的列錯誤代碼，另有 `UNKNOWN_CARD`。重複時 409 `DUPLICATE_LISTING`：已有成交時 `details` 為 `[{ "field": "listingId", "code": "DUPLICATE_LISTING", "value": "x123", "saleId": "981" }]`；沒有成交但同商品編號正在待審（`pending`）時為 `[{ "reviewId": "31" }]`，要先核准或略過那一筆。
 
+### `GET /admin/sales`：成交清單
+篩選都可省略：`q`（最長 200 字；卡名、俗稱、卡號、標題、商品編號的一部分，或完整網址、`#成交編號`）、`cardId`、`platform`、`link`（`unknown`、`alive`、`dead`）、`isDemo`、`page`（從 1 起，每頁 50）。依成交日、編號由新到舊。值不合格式回 400 `INVALID_PARAMETER`。
+
+回 `{ "total", "page", "pageSize", "pageCount", "items": [AdminSale] }`。`AdminSale` 是 `Sale` 加上 `card`（`CardSummary`）、`listingId`、`title`、`importId`、`linkCheckedAt`、`createdAt`、`version`。
+
+### `GET /admin/sales/{id}`、`PUT /admin/sales/{id}`
+`GET` 回 `AdminSale`，沒有時 404 `SALE_NOT_FOUND`。`PUT` 整筆取代：欄位與手動新增相同但沒有 `isDemo`（示範與真實不能互換），另外必填 `soldOnApprox`、`title`（可為 `null`）、`linkStatus`、`version`。
+- 200 回傳新的 `AdminSale`。內容沒有不同時不寫入，也不留稽核。
+- `version` 取自讀到的那一筆；之後被改過時 409 `SALE_CHANGED`，`details` 為 `[{ "sale": AdminSale }]`，是目前的內容。
+- 已停用的平台可以保留，不能改成它。
+- 商品編號重複時 409 `DUPLICATE_LISTING`，`details` 與手動新增相同。
+- 改連結狀態時，`linkCheckedAt` 記為當下；改成 `unknown` 時清空。
+
+### `DELETE /admin/sales/{id}?version=`
+204。`version` 規則同上。刪除後，這個平台與商品編號在待審留一筆 `dismissed`（`reasons` 含 `DELETED_BY_OWNER`），再貼到同一筆時算已略過；仍可用 `POST /admin/sales` 手動新增。
+
 ### `POST /admin/imports`：CSV 匯入
 `multipart/form-data`：`file`（UTF-8 CSV）、`isDemo`、`dryRun`（`true` 時只檢查不寫入，預設 `false`）。欄位名稱見 `backend/README.md`。不認得的欄位、重複的欄位、被截斷的值（超過 100 bytes）或不是純文字的值一律 422，什麼都不寫入，`details` 的 `code` 為 `UNKNOWN_FIELD`、`DUPLICATE_FIELD`、`TRUNCATED_VALUE`、`INVALID_VALUE`。
 ```json

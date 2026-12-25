@@ -70,8 +70,9 @@ export type ReviewReason =
   // Found by checkCardName, which knows the names in the catalogue.
   | 'CARD_NAME_MISMATCH'
   | 'MULTIPLE_CARD_NAMES'
-  // Not found by the parser: the site owner put a clear title aside.
-  | 'HELD_BY_OWNER';
+  // Not found by the parser: the site owner put a clear title aside, or deleted the sale.
+  | 'HELD_BY_OWNER'
+  | 'DELETED_BY_OWNER';
 
 export type ReasonCode = RejectReason | ReviewReason;
 

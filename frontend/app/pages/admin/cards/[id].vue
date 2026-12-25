@@ -124,7 +124,7 @@ async function remove() {
         <section class="ad-side">
           <h2 class="ad-h2">這張卡</h2>
           <dl class="ad-facts ad-about">
-            <div><dt>成交</dt><dd>{{ formatNumber(card.saleCount) }} 筆<span class="sub">，示範與真實合計</span></dd></div>
+            <div><dt>成交</dt><dd><NuxtLink v-if="card.saleCount" class="lnk ad-tap" :to="`/admin/sales?cardId=${card.id}`">{{ formatNumber(card.saleCount) }} 筆</NuxtLink><template v-else>0 筆</template><span class="sub">，示範與真實合計</span></dd></div>
             <div><dt>網站上的頁面</dt><dd><a class="lnk ad-tap" :href="`/cards/${card.id}`" target="_blank" rel="noopener">看這張卡<AppIcon name="external" small /><span class="vh">（新分頁）</span></a></dd></div>
           </dl>
           <h2 class="ad-h2">刪除</h2>

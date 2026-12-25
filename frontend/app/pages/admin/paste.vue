@@ -357,7 +357,7 @@ async function send() {
           <ul v-if="knownOpen" class="ad-known">
             <li v-for="r in known" :key="r.id">
               <span class="ti" lang="ja">{{ r.listing.title }}</span>
-              <span class="sub">{{ PASTE_PLATFORM_TEXT[r.listing.platformId] }}　<template v-if="r.check!.state === 'recorded'">成交 #{{ r.check!.existingId }}</template><NuxtLink v-else-if="r.check!.state === 'pending'" class="lnk ad-tap" :to="`/admin/reviews?id=${r.check!.existingId}`">待審 #{{ r.check!.existingId }}</NuxtLink><template v-else>已略過</template></span>
+              <span class="sub">{{ PASTE_PLATFORM_TEXT[r.listing.platformId] }}　<NuxtLink v-if="r.check!.state === 'recorded'" class="lnk ad-tap" :to="`/admin/sales/${r.check!.existingId}`">成交 #{{ r.check!.existingId }}</NuxtLink><NuxtLink v-else-if="r.check!.state === 'pending'" class="lnk ad-tap" :to="`/admin/reviews?id=${r.check!.existingId}`">待審 #{{ r.check!.existingId }}</NuxtLink><template v-else>已略過</template></span>
             </li>
           </ul>
         </details>

@@ -20,7 +20,7 @@ export type ApiErrorCode =
   | 'INVALID_PARAMETER' | 'UNAUTHENTICATED' | 'FORBIDDEN' | 'CARD_NOT_FOUND' | 'NOT_FOUND'
   | 'DUPLICATE_LISTING' | 'ALREADY_RESOLVED' | 'FILE_TOO_LARGE' | 'VALIDATION_FAILED'
   | 'TOO_MANY_REQUESTS' | 'INTERNAL'
-  | 'DUPLICATE_CARD' | 'CONFIRMATION_REQUIRED' | 'CARD_HAS_SALES' | 'CARD_CHANGED' | 'PLAN_CHANGED'
+  | 'DUPLICATE_CARD' | 'CONFIRMATION_REQUIRED' | 'CARD_HAS_SALES' | 'CARD_CHANGED' | 'SALE_NOT_FOUND' | 'SALE_CHANGED' | 'PLAN_CHANGED'
   /** Added by the frontend: no readable answer from the API. */
   | 'UNAVAILABLE'
 
@@ -219,6 +219,33 @@ export interface AdminSaleInput {
   url: string
   title: string | null
   isDemo: boolean
+}
+
+/** A recorded sale with what only the owner sees. */
+export interface AdminSale extends Sale {
+  card: CardSummary
+  listingId: string
+  title: string | null
+  importId: string | null
+  linkCheckedAt: string | null
+  createdAt: string
+  /** Sent back with a change, so that a change made in between is not overwritten. */
+  version: string
+}
+
+/** The whole sale: every field replaces the one on file. */
+export interface AdminSaleEdit extends Omit<AdminSaleInput, 'isDemo'> {
+  soldOnApprox: boolean
+  linkStatus: Sale['linkStatus']
+  version: string
+}
+
+export interface AdminSaleListData {
+  total: number
+  page: number
+  pageSize: number
+  pageCount: number
+  items: AdminSale[]
 }
 
 export interface FieldError {

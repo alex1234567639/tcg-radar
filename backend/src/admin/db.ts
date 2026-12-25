@@ -103,7 +103,11 @@ export async function readSale(db: PoolClient, id: string) {
     `SELECT s.*, p.name AS platform_name FROM sales s JOIN platforms p ON p.id = s.platform_id WHERE s.id = $1`,
     [id],
   );
-  const r = rows[0]!;
+  return toSale(rows[0]!);
+}
+
+/** A row of `sales` with the name of its platform. */
+export function toSale(r: Record<string, any>) {
   return {
     id: r.id as string,
     cardId: r.card_print_id as string,

@@ -1,6 +1,6 @@
 # TCG Radar 介面設計
 
-狀態：**待驗收**
+狀態：**已定案**（2026-12-25 站主驗收）
 設計稿：https://claude.ai/artifact/8pPHGkbNLqGwQ238Vo6Yb9 （私人，slug `3f4da89f-7834-43e6-9381-55e63b728000`）
 
 | 檔案 | 用途 |

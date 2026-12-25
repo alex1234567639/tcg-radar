@@ -179,7 +179,7 @@ GRANT SELECT ON games, sets, card_prints, card_names, card_aliases, public_card_
   platforms, sales, exchange_rates TO tcg_public;
 
 GRANT SELECT ON games, sets, card_prints, card_names, card_aliases, public_card_images, platforms TO tcg_admin;
-GRANT SELECT, INSERT ON sales TO tcg_admin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON sales TO tcg_admin;
 -- 卡片目錄（後台的新增、修改、刪除與卡片 CSV）
 GRANT INSERT, UPDATE ON sets TO tcg_admin;
 GRANT INSERT, UPDATE, DELETE ON card_prints, card_names TO tcg_admin;
@@ -188,6 +188,12 @@ GRANT SELECT, INSERT, UPDATE ON import_batches, review_queue TO tcg_admin;
 GRANT SELECT, INSERT, DELETE ON admin_sessions TO tcg_admin;
 GRANT INSERT ON admin_audit_log TO tcg_admin;
 GRANT SELECT, INSERT, UPDATE ON exchange_rates TO tcg_admin;  -- 匯率更新
+```
+
+**修改與刪除成交功能之前建立的資料庫**：以資料表擁有者補上授權，結構沒有改。
+
+```sql
+GRANT UPDATE, DELETE ON sales TO tcg_admin;
 ```
 
 **貼上頁面內容功能之前建立的資料庫**（開發用）：以資料表擁有者執行一次。`schema.sql` 只用於空資料庫。角色不需要新的授權。

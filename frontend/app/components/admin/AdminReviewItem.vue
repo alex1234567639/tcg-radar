@@ -148,7 +148,7 @@ defineExpose({ focus: () => heading.value?.focus(), focusFailure })
 
     <dl v-else class="ad-facts ad-outcome">
       <div><dt>結果</dt><dd><b>{{ REVIEW_STATUS_TEXT[item.status] }}</b></dd></div>
-      <div v-if="item.saleId"><dt>收錄為</dt><dd>成交 #{{ item.saleId }}</dd></div>
+      <div v-if="item.saleId"><dt>收錄為</dt><dd><NuxtLink class="lnk ad-tap" :to="`/admin/sales/${item.saleId}`">成交 #{{ item.saleId }}</NuxtLink></dd></div>
       <div v-if="item.resolvedAt"><dt>處理時間（東京）</dt><dd>{{ formatTokyoTime(item.resolvedAt, today) }}</dd></div>
       <div class="wide"><dt>附註</dt><dd class="ad-brk">{{ item.note || '沒有' }}</dd></div>
     </dl>
