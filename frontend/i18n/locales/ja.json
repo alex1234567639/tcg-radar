@@ -5,6 +5,7 @@
     "sampleNotice": "価格と取引記録はすべて架空のもので、実際の取引ではありません。",
     "lowSample": "取引件数が少なめ",
     "approx": "約",
+    "approxDate": "{date}頃",
     "rarity": {
       "relief": "レリーフ",
       "holographic": "ホログラフィックレア"

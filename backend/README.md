@@ -46,6 +46,8 @@ psql -v ON_ERROR_STOP=1 -d <資料庫> -f db/schema.check.sql
 | `csv.ts` | CSV 解析、表頭對應、稀有度文字，成交與卡片匯入共用 |
 | `import-csv.ts` | 成交 CSV 逐列驗證 |
 | `import-cards.ts` | 單張卡片驗證、卡片 CSV 與目錄比對 |
+| `paste-listings.ts` | 貼上頁面內容的解析：商品連結、標題、價格、成交日 |
+| `suggest-cards.ts` | 依卡號或卡名列出可能的卡片，只供站主確認 |
 | `dataset.ts` | 示範與真實資料分開，混用時丟出錯誤 |
 | `search.ts` | 卡片搜尋、排序、相符欄位與底線範圍 |
 | `list-query.ts` | 列表網址的解析與產生、分數代號 |
@@ -86,6 +88,23 @@ UTF-8，第一列是欄名，不分大小寫與欄位順序。必填欄只有 `c
 - 同卡號的另一種稀有度已在目錄或前面的列時，這一列與那張卡都是 `exist`；寫 `unknown` 也一樣；明寫 `none` 是錯誤 `OTHER_RARITY_EXISTS`。
 - 俗稱只有順序不同不算更改；空白與重複（不分全半形、大小寫）的俗稱自動略過。
 - 列錯誤的 `column` 與更改的 `field` 用 API 欄位名（`cardNumber`、`names.zh-TW`、`plateGlyphOverride`…），整列無法讀取時 `column` 為 `null`。
+
+## 貼上頁面內容
+
+`readPaste()` 讀瀏覽器複製的已售出搜尋結果，規則依公開知識撰寫，**尚未用真實頁面驗證**。只讀傳入的 token，不連線。
+
+- 只認商品連結：Mercari `/item/m…`、`/shops/product/…`；Yahoo 拍賣 `/jp/auction/…`；SNKRDUNK `/apparels/<商品>/used/<編號>`。SNKRDUNK 的商品編號存成 `<商品>-<編號>`，因為網址需要兩者。商品目錄頁與 Yahoo!フリマ 的商品不收，也不讓它們的文字混進鄰近商品。
+- 價格：有「落札」等標示的優先；開始、即決、送料、割引前與區間不算；「現在」價只有在寫明已售出時才算。剩下超過一個不同金額就是 `null`。
+- 成交日：緊鄰「終了」「落札」「売却」等字的日期才是確切日期，其他都是約略。「N 日前」一律約略，「N か月前」以上為 `null`。標示為出品、更新的日期不採用。沒寫年份的日期取不晚於今天的最近一次，超過 180 天時改為約略。
+- 兩筆商品之間的文字預設屬於上面那筆。看起來像寫在連結之前、又無法確定時，價格與日期為 `null`。
+- 標題只取商品連結內的文字或圖片說明；取不到時才用旁邊提到鑑定、稀有度或卡號的文字，否則計入 `unreadable`。
+
+`suggestCards()` 不影響 `parseTitle()` 的判定。
+
+- 目錄裡有標題的卡號就只用卡號：同卡號的稀有度都列，標題寫明的排前面。
+- 否則用卡名與俗稱，忽略中點、空白、連字號、長音、全半形與平假名片假名的差異，取最長的名稱。標題寫明稀有度時，只列該稀有度的卡。
+- 一個字、兩個假名、兩個英數字，或只由「PSA」「レリーフ」這類常見字組成的名稱不比對；兩個漢字、三個假名與英數名稱必須獨立成詞。
+- 繁簡與日文漢字（龍、竜）不自動轉換，請建成俗稱。
 
 ## 統計定義
 
@@ -151,6 +170,22 @@ GRANT SELECT, INSERT, DELETE ON admin_sessions TO tcg_admin;
 GRANT INSERT ON admin_audit_log TO tcg_admin;
 GRANT SELECT, INSERT, UPDATE ON exchange_rates TO tcg_admin;  -- 匯率更新
 ```
+
+**貼上頁面內容功能之前建立的資料庫**（開發用）：以資料表擁有者執行一次。`schema.sql` 只用於空資料庫。角色不需要新的授權。
+
+```sql
+ALTER TABLE sales        ADD COLUMN IF NOT EXISTS sold_on_approx boolean NOT NULL DEFAULT false;
+ALTER TABLE review_queue ADD COLUMN IF NOT EXISTS sold_on_approx boolean NOT NULL DEFAULT false;
+ALTER TABLE import_batches DROP CONSTRAINT import_batches_source_check,
+  ADD CONSTRAINT import_batches_source_check CHECK (source IN ('manual', 'csv', 'adapter', 'paste'));
+INSERT INTO platforms (id, name, homepage_url) VALUES
+  ('mercari', 'メルカリ', 'https://jp.mercari.com/'),
+  ('yahoo_auction', 'Yahoo!オークション', 'https://auctions.yahoo.co.jp/'),
+  ('snkrdunk', 'SNKRDUNK', 'https://snkrdunk.com/')
+ON CONFLICT (id) DO NOTHING;
+```
+
+`platforms` 內建 `mercari`、`yahoo_auction`、`snkrdunk` 三筆（貼上功能認得的網站）。`sales` 與 `review_queue` 的 `sold_on_approx` 表示成交日是約略值，公開頁在日期前寫「約」。
 
 公開角色讀不到 `card_images`、工作階段、紀錄與待審清單。後台角色不能修改或刪除稽核紀錄，也讀不到 `card_images`。刪除卡片時，`card_names`、`card_aliases`、`card_images` 的列由外鍵連帶刪除，不需要另外授權。
 

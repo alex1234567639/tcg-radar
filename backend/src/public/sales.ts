@@ -6,6 +6,7 @@ import type { GradeStats, Sale } from '../core/types.ts';
 
 export interface SaleRow extends Sale {
   platformName: string;
+  soldOnApprox: boolean;
   linkStatus: 'unknown' | 'alive' | 'dead';
 }
 
@@ -21,7 +22,8 @@ export async function querySales(
   const { rows } = await db.query<SaleRow>(
     `SELECT s.id, s.card_print_id AS "cardPrintId", s.grading_company AS "gradingCompany", s.grade,
             s.platform_id AS platform, p.name AS "platformName", s.listing_id AS "listingId", s.url,
-            s.price_jpy AS "priceJpy", s.sold_on AS "soldOn", s.is_demo AS "isDemo",
+            s.price_jpy AS "priceJpy", s.sold_on AS "soldOn", s.sold_on_approx AS "soldOnApprox",
+            s.is_demo AS "isDemo",
             s.link_status AS "linkStatus"
        FROM sales s
        JOIN platforms p ON p.id = s.platform_id
@@ -42,6 +44,7 @@ export function toApiSale(row: SaleRow) {
     grade: formatGradeToken({ company: row.gradingCompany, grade: row.grade }),
     priceJpy: row.priceJpy,
     soldOn: row.soldOn,
+    soldOnApprox: row.soldOnApprox,
     platform: { id: row.platform, name: row.platformName },
     url: row.url,
     linkStatus: row.linkStatus,
@@ -49,8 +52,14 @@ export function toApiSale(row: SaleRow) {
   };
 }
 
-export const saleRef = (row: SaleRow) => ({ saleId: row.id, priceJpy: row.priceJpy, soldOn: row.soldOn });
+export const saleRef = (row: SaleRow) =>
+  ({ saleId: row.id, priceJpy: row.priceJpy, soldOn: row.soldOn, soldOnApprox: row.soldOnApprox });
 
-export function toApiStats({ cardPrintId: _, gradingCompany, grade, ...rest }: GradeStats) {
-  return { grade: formatGradeToken({ company: gradingCompany, grade }), ...rest };
+/** `sales` must hold the latest sale of the statistics, whose date may be approximate. */
+export function toApiStats({ cardPrintId: _, gradingCompany, grade, latest, ...rest }: GradeStats, sales: readonly SaleRow[]) {
+  return {
+    grade: formatGradeToken({ company: gradingCompany, grade }),
+    ...rest,
+    latest: latest && { ...latest, soldOnApprox: sales.find((s) => s.id === latest.saleId)!.soldOnApprox },
+  };
 }

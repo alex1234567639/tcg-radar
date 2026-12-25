@@ -74,6 +74,7 @@ export interface PlotPoint {
   grade: GradeToken
   saleId: string
   soldOn: string
+  soldOnApprox: boolean
   priceJpy: number
   platform: { id: string, name: string }
   outlier: 'high' | 'low' | null

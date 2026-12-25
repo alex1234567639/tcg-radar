@@ -87,6 +87,9 @@ async function loadMore() {
 const symbol = computed(() => CURRENCY_SYMBOLS[currency.value])
 const rate = computed(() => (currency.value === 'jpy' ? null : site.value.rates?.[currency.value === 'twd' ? 'TWD' : 'USD']?.rate ?? null))
 const converted = (jpy: number) => (rate.value ? `${symbol.value}${formatNumber(convertJpy(jpy, rate.value))}` : null)
+const { t } = useI18n()
+const soldDate = (sale: Sale) =>
+  sale.soldOnApprox ? t('common.approxDate', { date: fullDate(sale.soldOn) }) : fullDate(sale.soldOn)
 const alive = (sale: Sale) => sale.linkStatus !== 'dead' && isWebUrl(sale.url)
 </script>
 
@@ -110,7 +113,7 @@ const alive = (sale: Sale) => sale.linkStatus !== 'dead' && isWebUrl(sale.url)
           </thead>
           <tbody>
             <tr v-for="({ sale, outlier }, i) in items" :key="sale.id" :class="{ extra: !expanded && i >= FIRST_SALES.desktop }">
-              <td class="nw">{{ fullDate(sale.soldOn) }}</td>
+              <td class="nw">{{ soldDate(sale) }}</td>
               <td class="r"><span class="yen">{{ formatYen(sale.priceJpy) }}</span></td>
               <td v-if="rate" class="r nw">{{ converted(sale.priceJpy) }}</td>
               <td class="mark">
@@ -128,7 +131,7 @@ const alive = (sale: Sale) => sale.linkStatus !== 'dead' && isWebUrl(sale.url)
       <ul class="mob-only">
         <li v-for="({ sale, outlier }, i) in items" :key="sale.id" class="sale" :class="{ extra: !expanded && i >= FIRST_SALES.mobile }">
           <span class="yen">{{ formatYen(sale.priceJpy) }}</span>
-          <span class="sub">{{ fullDate(sale.soldOn) }} <span :lang="kanaLang(sale.platform.name)">{{ sale.platform.name }}</span></span>
+          <span class="sub">{{ soldDate(sale) }} <span :lang="kanaLang(sale.platform.name)">{{ sale.platform.name }}</span></span>
           <span class="sub">{{ rate ? `${$t('common.approx')} ${converted(sale.priceJpy)}` : '' }}</span>
           <a v-if="alive(sale)" class="out" :href="sale.url" target="_blank" rel="noopener noreferrer">{{ $t('detail.viewOriginal') }}<AppIcon name="external" /></a>
           <span v-else class="dead"><AppIcon name="dead" />{{ $t('states.deadLink') }}</span>

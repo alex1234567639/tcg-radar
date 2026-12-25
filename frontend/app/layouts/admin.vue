@@ -4,6 +4,7 @@ const route = useRouter().currentRoute
 const site = useSiteState()
 const session = useAdminSession()
 const { call, identify, countPending } = useAdminApi()
+const unsent = useUnsentPaste()
 
 useHead({
   // The visitor's language cookie must not change the language of a Chinese-only page.
@@ -15,11 +16,13 @@ const isLogin = computed(() => route.value.path.replace(/\/+$/, '') === '/admin/
 // Nothing of a page is rendered, on the server or here, before the session is known to be good.
 const open = computed(() => isLogin.value || session.value.status === 'in')
 
+// Phones have room for the short names only: `less` and `more` are left out there.
 const nav = computed(() => [
   { to: '/admin', label: '總覽', current: route.value.path === '/admin' },
-  { to: '/admin/sales/new', label: '手動新增', current: route.value.path.startsWith('/admin/sales') },
-  { to: '/admin/imports', label: 'CSV 匯入', current: route.value.path.startsWith('/admin/imports') },
-  { to: '/admin/reviews', label: '待審', current: route.value.path.startsWith('/admin/reviews'), count: session.value.pendingReviews },
+  { to: '/admin/paste', label: '貼上', more: '成交', current: route.value.path.startsWith('/admin/paste'), count: unsent.value, unit: '筆還沒送出' },
+  { to: '/admin/reviews', label: '待審', current: route.value.path.startsWith('/admin/reviews'), count: session.value.pendingReviews, unit: '筆' },
+  { to: '/admin/sales/new', less: '手動', label: '新增', current: route.value.path.startsWith('/admin/sales') },
+  { to: '/admin/imports', label: 'CSV', more: ' 匯入', current: route.value.path.startsWith('/admin/imports') },
   { to: '/admin/cards', label: '卡片', current: route.value.path.startsWith('/admin/cards') },
 ])
 
@@ -75,6 +78,25 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', recheck)
 })
 
+// Pasted rows live in memory, so leaving the back office loses them from any of its pages.
+const warnUnsent = (event: BeforeUnloadEvent) => {
+  if (unsent.value && !leaving.value) event.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', warnUnsent))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnUnsent))
+
+const asking = ref(false)
+const sureEl = useTemplateRef<{ ask: () => Promise<boolean> }>('sureEl')
+async function confirmLogout() {
+  if (unsent.value) {
+    asking.value = true
+    await nextTick()
+    const sure = await sureEl.value!.ask()
+    asking.value = false
+    if (!sure) return
+  }
+  await logout()
+}
 const leaving = ref(false)
 const logoutFailed = ref(false)
 async function logout() {
@@ -101,12 +123,12 @@ async function logout() {
         <NuxtLink class="brand" to="/admin"><BrandMark />TCG Radar 後台</NuxtLink>
         <nav v-if="open && !isLogin" class="ad-nav" aria-label="後台">
           <NuxtLink v-for="item in nav" :key="item.to" :to="item.to" :aria-current="item.current ? 'page' : undefined">
-            {{ item.label }}<span v-if="item.count" class="ad-n">{{ item.count }}<span class="vh"> 筆</span></span>
+            <span><span v-if="item.less" class="dsk-i">{{ item.less }}</span>{{ item.label }}<span v-if="item.more" class="dsk-i">{{ item.more }}</span></span><span v-if="item.count" class="ad-n">{{ item.count }}<span class="vh"> {{ item.unit }}</span></span>
           </NuxtLink>
         </nav>
         <template v-if="open && !isLogin">
           <span class="sub ad-who">{{ session.me?.login }}</span>
-          <button type="button" class="tb" :disabled="leaving" @click="logout">登出</button>
+          <button type="button" class="tb" :disabled="leaving" @click="confirmLogout">登出</button>
         </template>
       </div>
     </header>
@@ -120,6 +142,10 @@ async function logout() {
       </div>
     </div>
     <p v-if="logoutFailed" class="ad-expired" role="alert"><span class="wrap">登出失敗，你仍在登入狀態。請再按一次。</span></p>
+
+    <AdminConfirm v-if="asking" ref="sureEl" title="還有貼上的成交沒送出" yes="捨棄並登出">
+      <p>有 {{ unsent }} 筆貼上的成交還沒送出。登出後就沒有了，要重新貼。</p>
+    </AdminConfirm>
 
     <main class="wrap ad-main">
       <slot v-if="open" />

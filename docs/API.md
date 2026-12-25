@@ -73,6 +73,7 @@
   "grade": "PSA-10",
   "priceJpy": 198000,
   "soldOn": "2026-12-23",
+  "soldOnApprox": false,
   "platform": { "id": "demo_market", "name": "Demo" },
   "url": "https://example.com/1",
   "linkStatus": "alive",
@@ -88,7 +89,7 @@
   "grade": "PSA-10",
   "period": 180, "from": "2026-06-29", "to": "2026-12-25",
   "count": 14, "lowSample": false,
-  "latest": { "saleId": "981", "priceJpy": 198000, "soldOn": "2026-12-23" },
+  "latest": { "saleId": "981", "priceJpy": 198000, "soldOn": "2026-12-23", "soldOnApprox": false },
   "medianJpy": 174000, "meanJpy": 189643, "minJpy": 155000, "maxJpy": 395000,
   "outlierStatus": "evaluated", "outlierSaleIds": ["960"], "meanExcludingOutliersJpy": 173846,
   "change": { "available": true, "pct": 10.5, "previousMedianJpy": 157500, "previousCount": 9 },
@@ -143,7 +144,7 @@
   "items": [{
     "card": "CardSummary",
     "cells": [
-      { "grade": "PSA-10", "latest": { "saleId": "981", "priceJpy": 198000, "soldOn": "2026-12-23" }, "count180": 14, "lowSample": false },
+      { "grade": "PSA-10", "latest": { "saleId": "981", "priceJpy": 198000, "soldOn": "2026-12-23", "soldOnApprox": false }, "count180": 14, "lowSample": false },
       { "grade": "ARS-10plus", "latest": null, "count180": 0, "lowSample": true }
     ],
     "count180": 56
@@ -184,7 +185,7 @@
 ### `GET /cards/{id}/stats?period=180`
 `period`：`7`、`30`、`90`、`180`（預設）、`all`。
 ```json
-{ "period": 180, "grades": [{ "stats": "GradeStats", "lastSale": { "saleId": "700", "priceJpy": 39000, "soldOn": "2026-04-02" } }] }
+{ "period": 180, "grades": [{ "stats": "GradeStats", "lastSale": { "saleId": "700", "priceJpy": 39000, "soldOn": "2026-04-02", "soldOnApprox": false } }] }
 ```
 列出至少有一筆成交（不限期間）的分數，PSA 先、高到低。`lastSale` 不限期間，用於「近 180 天無成交，上次…」。預設選取哪一格由前端依 `DESIGN.md` 決定。
 
@@ -209,7 +210,7 @@
   "from": "2026-06-29", "to": "2026-12-25", "lineUnit": "month",
   "series": [{
     "grade": "PSA-10",
-    "points": [{ "saleId": "981", "soldOn": "2026-12-23", "priceJpy": 198000, "platform": { "id": "demo_market", "name": "Demo" }, "outlier": null }],
+    "points": [{ "saleId": "981", "soldOn": "2026-12-23", "soldOnApprox": false, "priceJpy": 198000, "platform": { "id": "demo_market", "name": "Demo" }, "outlier": null }],
     "line": [{ "on": "2026-12-13", "medianJpy": 190000 }]
   }]
 }
@@ -332,7 +333,7 @@
     "verdict": "needs_review", "reasons": ["RARITY_NOT_STATED"],
     "title": "PSA10 TDGS-JP040 スターダスト・ドラゴン",
     "platformId": "demo_market", "listingId": "x9", "url": "https://example.com/9",
-    "priceJpy": 90000, "soldOn": "2026-12-18",
+    "priceJpy": 90000, "soldOn": "2026-12-18", "soldOnApprox": false,
     "parsed": { "gradingCompany": "PSA", "grade": "10", "cardNumber": "TDGS-JP040", "rarity": null, "cardPrintId": null },
     "candidates": ["CardSummary"],
     "saleId": null, "note": null, "createdAt": "2026-12-25T03:00:00Z", "resolvedAt": null
@@ -340,7 +341,7 @@
   "nextCursor": null
 }
 ```
-`reasons` 代碼見 `backend/src/core/types.ts`。`candidates` 是卡號對到的卡片，供審核者選擇，不預選。
+`reasons` 代碼見 `backend/src/core/types.ts`，另有後台的 `HELD_BY_OWNER`：貼上時標題可自動收錄，但站主選擇送審或略過。`candidates` 是卡號對到的卡片，供審核者選擇，不預選。
 
 ### `POST /admin/reviews/{id}/approve`
 ```json
@@ -352,14 +353,14 @@
 `{ "note": "重複" }`，`note` 可省略。200 回傳更新後的項目，紀錄保留。
 
 ### 約略成交日
-`soldOnApprox`（布林值）表示 `soldOn` 是約略日期。`Sale`、待審項目都帶這個欄位；公開頁要在日期前寫「約」。手動新增可省略（預設 `false`）；CSV 沒有這個欄位，一律 `false`。統計照 `soldOn` 計算，不另外處理。
+`soldOnApprox`（布林值）表示 `soldOn` 是約略日期。`Sale`、待審項目，以及統計的 `latest`、`lastSale`、列表的 `latest`、走勢圖的點都帶這個欄位；公開頁要在日期前寫「約」。手動新增可省略（預設 `false`）；CSV 沒有這個欄位，一律 `false`。統計照 `soldOn` 計算，不另外處理。
 
 ### `POST /admin/pastes/preview`：檢查貼上的成交
 貼上的內容由瀏覽器解析（`backend/src/core/paste-listings.ts`），只送出讀到的成交，原始內容不離開瀏覽器。什麼都不寫入。
 ```json
 { "rows": [{ "platformId": "mercari", "listingId": "m123", "title": "…", "priceJpy": 198000, "soldOn": "2026-12-23", "soldOnApprox": false }] }
 ```
-- 1 至 500 列；同平台同商品編號在一次請求內不可重複。`soldOn` 可為 `null`（還不知道日期），這時 `soldOnApprox` 為 `false`。格式不合 422，`details` 每項為 `{ "row", "field", "code", "value" }`，`row` 從 0 起算。
+- 1 至 500 列；同平台同商品編號在一次請求內不可重複。`soldOn` 可為 `null`（還不知道日期），這時 `soldOnApprox` 為 `false`。`priceJpy` 可為 `null`（讀不到價格）。格式不合 422，`details` 每項為 `{ "row", "field", "code", "value" }`，`row` 從 0 起算。
 - 不收網址：網址由平台與商品編號組成。只支援貼上功能認得的平台（`mercari`、`yahoo_auction`、`snkrdunk`），其他回 422 `UNKNOWN_PLATFORM`。
 
 ```json

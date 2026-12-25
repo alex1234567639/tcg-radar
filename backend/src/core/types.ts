@@ -66,7 +66,9 @@ export type ReviewReason =
   | 'RARITY_NOT_STATED'
   | 'RARITY_MISMATCH'
   | 'RARITY_CONFLICT'
-  | 'OTHER_RARITY_STATED';
+  | 'OTHER_RARITY_STATED'
+  // Not found by the parser: the site owner put a clear title aside.
+  | 'HELD_BY_OWNER';
 
 export type ReasonCode = RejectReason | ReviewReason;
 

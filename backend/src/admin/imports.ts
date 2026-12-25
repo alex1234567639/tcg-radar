@@ -7,7 +7,9 @@ import { parseTitle } from '../core/parse-title.ts';
 import { envelope, type AppContext } from '../http/context.ts';
 import { ApiError } from '../http/errors.ts';
 import { requireSession } from './auth.ts';
-import { audit, insertSales, loadCatalogue, lockSaleWrites, transaction, type NewSale } from './db.ts';
+import {
+  audit, insertReviews, insertSales, loadCatalogue, lockSaleWrites, transaction, type NewReview, type NewSale,
+} from './db.ts';
 import { choice, encodeCursor, invalid, isId, isListingId, isStorableUrl, page, type Query } from './input.ts';
 import { MAX_CSV_BYTES, readMultipart } from './upload.ts';
 
@@ -56,7 +58,7 @@ function findPrint(catalogue: CardCatalogue, card: NonNullable<ImportRow['card']
 /** Decides where every usable row goes. Nothing is written here. */
 function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, catalogue: CardCatalogue, isDemo: boolean) {
   const sales: { row: ImportRow; sale: NewSale }[] = [];
-  const reviews: { row: ImportRow; review: Record<string, unknown> & { verdict: string } }[] = [];
+  const reviews: { row: ImportRow; review: NewReview }[] = [];
   // One error per row; rows are in file order, so the kept ones are the first.
   const errors: ImportRowError[] = [];
   let errorCount = 0;
@@ -81,7 +83,7 @@ function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, cat
     }
     const common = {
       platformId: row.platform, listingId: row.listingId, url: row.url,
-      priceJpy: row.priceJpy, soldOn: row.soldOn, title: row.title, isDemo,
+      priceJpy: row.priceJpy, soldOn: row.soldOn, soldOnApprox: false, title: row.title, isDemo,
     };
     if (row.card) {
       const cardPrintId = findPrint(catalogue, row.card);
@@ -102,6 +104,8 @@ function sortRows(rows: readonly ImportRow[], existing: ReadonlySet<string>, cat
         row,
         review: {
           ...common,
+          title: row.title!,
+          status: 'pending',
           verdict: result.verdict,
           reasons: result.reasons,
           parsed: { gradingCompany, grade, cardNumber, rarity, cardPrintId },
@@ -157,19 +161,9 @@ async function runImport(db: PoolClient, ctx: AppContext, upload: Upload, github
   );
   const id = batch.rows[0]!.id;
   const inserted = await insertSales(db, sorted.sales.map(({ sale }) => ({ ...sale, importBatchId: id })));
-  const reviews = await db.query(
-    `INSERT INTO review_queue (import_batch_id, is_demo, verdict, reasons, title, platform_id, listing_id,
-                               url, price_jpy, sold_on, parsed, created_at)
-     SELECT $2, "isDemo", verdict, ARRAY(SELECT jsonb_array_elements_text(reasons)), title, "platformId",
-            "listingId", url, "priceJpy", "soldOn", parsed, $3
-     FROM jsonb_to_recordset($1::jsonb) AS r(
-       "isDemo" boolean, verdict text, reasons jsonb, title text, "platformId" text, "listingId" text,
-       url text, "priceJpy" integer, "soldOn" date, parsed jsonb)
-     ON CONFLICT (platform_id, listing_id) WHERE status = 'pending' DO NOTHING`,
-    [JSON.stringify(sorted.reviews.map((r) => r.review)), id, now],
-  );
+  const reviews = await insertReviews(db, sorted.reviews.map((r) => r.review), id, now);
   // Only a writer that ignores the lock could cause this; fail the whole file instead of miscounting.
-  if (inserted.length !== sorted.sales.length || reviews.rowCount !== sorted.reviews.length) {
+  if (inserted.length !== sorted.sales.length || reviews !== sorted.reviews.length) {
     throw new ApiError('DUPLICATE_LISTING', 'Listings changed during the import; nothing was written');
   }
   await db.query(
@@ -182,7 +176,7 @@ async function runImport(db: PoolClient, ctx: AppContext, upload: Upload, github
   return { ...summary, id };
 }
 
-const isoSeconds = (date: Date): string => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+export const isoSeconds = (date: Date): string => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 const toImport = (r: Record<string, any>) => ({
   id: r.id as string,

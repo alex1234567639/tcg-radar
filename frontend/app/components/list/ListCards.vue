@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CardListData, TokyoDate } from '~/types/api'
 
+const saleDate = useSaleDate()
 defineProps<{ items: CardListData['items'], today: TokyoDate | null }>()
 const localePath = useLocalePath()
 const { approx } = useCurrency()
@@ -28,7 +29,7 @@ const { approx } = useCurrency()
             <template v-if="cell.latest">
               <span class="v">{{ formatYen(cell.latest.priceJpy) }}</span>
               <span v-if="approx(cell.latest.priceJpy)" class="d nw">{{ approx(cell.latest.priceJpy) }}</span>
-              <span class="d">{{ formatDate(cell.latest.soldOn, today) }}</span>
+              <span class="d">{{ saleDate(cell.latest, today) }}</span>
               <span v-if="cell.lowSample && cell.count180 > 0" class="tag warn">{{ $t('common.lowSample') }}</span>
             </template>
             <span v-else class="none">{{ $t('list.noSales') }}</span>

@@ -19,6 +19,13 @@ BEGIN
   RAISE NOTICE 'ok %', label;
 END $$;
 
+CREATE FUNCTION pg_temp.expect_ok(label text, statement text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE statement;
+  RAISE NOTICE 'ok %', label;
+END $$;
+
 -- Inserts a valid sale with some columns overridden.
 CREATE FUNCTION pg_temp.sale(overrides jsonb) RETURNS text LANGUAGE sql AS $$
   SELECT format('INSERT INTO sales (%s) VALUES (%s)',
@@ -82,6 +89,18 @@ SELECT pg_temp.must_fail('zero exchange rate', '23514',
   $$INSERT INTO exchange_rates VALUES ('TWD', '2026-01-05', 0, 'demo')$$);
 SELECT pg_temp.must_fail('unsupported currency', '23514',
   $$INSERT INTO exchange_rates VALUES ('EUR', '2026-01-05', 1, 'demo')$$);
+
+-- ---------- pasted pages ----------
+
+SELECT pg_temp.expect_ok('paste batch', $$INSERT INTO import_batches (source, is_demo) VALUES ('paste', true)$$);
+SELECT pg_temp.must_fail('unknown import source', '23514', $$UPDATE import_batches SET source = 'crawler'$$);
+SELECT pg_temp.must_fail('approximate flag missing', '23502', pg_temp.sale('{"sold_on_approx":null}'));
+DO $$ BEGIN
+  IF (SELECT count(*) FROM platforms WHERE id IN ('mercari', 'yahoo_auction', 'snkrdunk') AND is_active) <> 3 THEN
+    RAISE EXCEPTION 'FAILED built-in platforms';
+  END IF;
+  RAISE NOTICE 'ok built-in platforms';
+END $$;
 
 -- ---------- admin sessions and audit log ----------
 

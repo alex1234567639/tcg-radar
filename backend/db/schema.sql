@@ -110,10 +110,15 @@ CREATE TABLE platforms (
   homepage_url text CHECK (homepage_url ~* '^https?://[^[:space:]/]+'),
   is_active    boolean NOT NULL DEFAULT true
 );
+-- The sites whose pasted pages the admin understands (core/paste-listings.ts).
+INSERT INTO platforms (id, name, homepage_url) VALUES
+  ('mercari', 'メルカリ', 'https://jp.mercari.com/'),
+  ('yahoo_auction', 'Yahoo!オークション', 'https://auctions.yahoo.co.jp/'),
+  ('snkrdunk', 'SNKRDUNK', 'https://snkrdunk.com/');
 
 CREATE TABLE import_batches (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  source        text NOT NULL CHECK (source IN ('manual', 'csv', 'adapter')),
+  source        text NOT NULL CHECK (source IN ('manual', 'csv', 'adapter', 'paste')),
   file_name     text,
   is_demo       boolean NOT NULL,
   status        text NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'completed', 'failed')),
@@ -143,6 +148,8 @@ CREATE TABLE sales (
   url             text NOT NULL CHECK (url ~* '^https?://[^[:space:]/]+[^[:space:]]*$'),
   price_jpy       integer NOT NULL CHECK (price_jpy > 0),
   sold_on         date NOT NULL CHECK (sold_on >= DATE '1999-01-01'),
+  -- True when sold_on is only approximately known; pages must say so.
+  sold_on_approx  boolean NOT NULL DEFAULT false,
   title           text,
   -- No default: every writer must say whether the row is demo data.
   is_demo         boolean NOT NULL,
@@ -178,6 +185,7 @@ CREATE TABLE review_queue (
   url             text NOT NULL CHECK (url ~* '^https?://[^[:space:]/]+[^[:space:]]*$'),
   price_jpy       integer NOT NULL CHECK (price_jpy > 0),
   sold_on         date NOT NULL CHECK (sold_on >= DATE '1999-01-01'),
+  sold_on_approx  boolean NOT NULL DEFAULT false,
   -- The parser's partial reading, shown to the reviewer as a suggestion.
   parsed          jsonb NOT NULL CHECK (jsonb_typeof(parsed) = 'object'),
   status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'dismissed')),

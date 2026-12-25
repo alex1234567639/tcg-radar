@@ -8,15 +8,15 @@ const id = computed(() => String(route.params.id))
 useHead({ title: () => `匯入 #${id.value}` })
 
 const { data: record, error, pending, refresh } = useAdminGet<ImportRecord>(() => `/admin/imports/${encodeURIComponent(id.value)}`)
-const waiting = computed(() => (record.value ? record.value.reviewRows + record.value.rejectedRows : 0))
+const waiting = computed(() => (record.value ? record.value.reviewRows + (record.value.source === 'paste' ? 0 : record.value.rejectedRows) : 0))
 </script>
 
 <template>
   <div>
-    <p><NuxtLink class="crumb" to="/admin/imports"><AppIcon name="left" small />CSV 匯入</NuxtLink></p>
+    <p><NuxtLink class="crumb" to="/admin/imports"><AppIcon name="left" small />匯入紀錄</NuxtLink></p>
     <template v-if="record">
-      <h1 class="ad-brk">{{ record.fileName || `匯入 #${record.id}` }}</h1>
-      <p class="ad-by"><AdminDatasetTag :is-demo="record.isDemo" /> <span class="sub">匯入 #{{ record.id }}　{{ formatTokyoTime(record.createdAt, site.today) }}（東京時間）</span></p>
+      <h1 class="ad-brk">{{ importName(record) }}</h1>
+      <p class="ad-by"><AdminDatasetTag :is-demo="record.isDemo" /> <span class="sub"><template v-if="record.source !== 'paste'">匯入 #{{ record.id }}　</template>{{ formatTokyoTime(record.createdAt, site.today) }}（東京時間）</span></p>
       <AdminCounts :record="record" />
       <div v-if="waiting" class="ad-acts">
         <NuxtLink class="btn" :to="`/admin/reviews?importId=${record.id}`">看這次進待審的 {{ waiting }} 筆</NuxtLink>

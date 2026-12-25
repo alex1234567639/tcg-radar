@@ -11,8 +11,8 @@ import {
   type FieldError,
 } from './input.ts';
 
-const MAX_PRICE = 2_147_483_647;
-const EARLIEST = '1999-01-01';
+export const MAX_PRICE = 2_147_483_647;
+export const EARLIEST = '1999-01-01';
 
 export const duplicateListing = (listingId: string, saleId: string | null) =>
   new ApiError('DUPLICATE_LISTING', 'This listing already has a sale', [
@@ -80,6 +80,8 @@ async function readNewSale(ctx: AppContext, raw: unknown): Promise<NewSale> {
       !(typeof title === 'string' && title.length <= MAX_TEXT_LENGTH && isStorable(title))) {
     errors.push(fieldError('title', 'INVALID_ENCODING', title));
   }
+  const soldOnApprox = body.soldOnApprox ?? false;
+  if (typeof soldOnApprox !== 'boolean') errors.push(fieldError('soldOnApprox', 'INVALID_VALUE', soldOnApprox));
   if (typeof isDemo !== 'boolean') errors.push(fieldError('isDemo', 'MISSING_VALUE', isDemo));
 
   if (errors.length > 0) throw invalid(errors);
@@ -92,6 +94,7 @@ async function readNewSale(ctx: AppContext, raw: unknown): Promise<NewSale> {
     url,
     priceJpy: priceJpy as number,
     soldOn: date!,
+    soldOnApprox: soldOnApprox as boolean,
     title: (title as string | null | undefined) || null,
     isDemo: isDemo as boolean,
     importBatchId: null,

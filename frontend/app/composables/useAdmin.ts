@@ -107,3 +107,10 @@ export function downloadCsv(name: string, text: string): void {
 export const useCardListAddress = () => useState('adminCardList', () => '/admin/cards')
 /** Said once on the card list, about something done on the page before. */
 export const useCardFlash = () => useState<string | null>('adminCardFlash', () => null)
+
+/** Listings pasted and not sent yet. In memory only: a reload drops them. */
+export const usePasteDraft = () => useState('adminPasteDraft', emptyPasteDraft)
+export function useUnsentPaste() {
+  const draft = usePasteDraft()
+  return computed(() => draft.value.rows.filter(isOpen).length)
+}

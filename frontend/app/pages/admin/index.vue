@@ -10,6 +10,7 @@ const skip = useAdminGet<ReviewListData>('/admin/reviews?verdict=rejected&limit=
 const imports = useAdminGet<Paged<ImportRecord>>('/admin/imports?limit=5')
 const cards = useAdminGet<AdminCardListData>('/admin/cards')
 const unsure = useAdminGet<AdminCardListData>('/admin/cards?missing=otherRarities')
+const unsent = useUnsentPaste()
 const cardTotal = computed(() => cards.data.value?.total ?? null)
 const total = computed(() =>
   confirm.data.value && skip.data.value ? confirm.data.value.total + skip.data.value.total : null)
@@ -26,6 +27,14 @@ function retryReviews() {
     <AdminFailure v-if="reviewError" what="待審筆數" :error="reviewError" @retry="retryReviews" />
     <AdminFailure v-if="cards.error.value" what="卡片總數" :error="cards.error.value" @retry="cards.refresh()" />
     <ul class="ad-jobs">
+      <li>
+        <NuxtLink to="/admin/paste">
+          <b>貼上成交</b>
+          <span class="sub">在已售出的搜尋結果按 ⌘A、⌘C，貼進來核對後收錄</span>
+          <span v-if="unsent" class="ad-big">{{ unsent }}<small> 筆還沒送出</small></span>
+          <AppIcon name="right" />
+        </NuxtLink>
+      </li>
       <li>
         <NuxtLink to="/admin/reviews">
           <b>審核待審成交</b>

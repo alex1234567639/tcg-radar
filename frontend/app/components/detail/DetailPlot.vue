@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const saleDate = useSaleDate()
 // Draws one layout. All coordinates are computed in utils/chart.ts.
 import type { ChartLayout, PlotPoint } from '../../utils/chart'
 
@@ -8,7 +9,7 @@ const clip = useId()
 
 const company = (grade: string) => splitGrade(grade).company.toLowerCase()
 const title = (p: PlotPoint) =>
-  `${formatGradeLabel(p.grade)} ${fullDate(p.soldOn)} ${formatYen(p.priceJpy)}`
+  `${formatGradeLabel(p.grade)} ${saleDate(p)} ${formatYen(p.priceJpy)}`
 </script>
 
 <template>

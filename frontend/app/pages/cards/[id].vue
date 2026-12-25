@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CardDetailData, CardStatsData, GradeToken, StatsPeriod } from '~/types/api'
 
+const saleDate = useSaleDate()
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -167,7 +168,7 @@ useSeoMeta({
             </div>
             <div v-else class="state" :class="{ dim: stale }">
               <p class="msg">{{ $t('states.noSalesPeriod', { days: period }) }}</p>
-              <p>{{ $t('states.lastSoldInfo', { date: fullDate(current.lastSale.soldOn), price: formatYen(current.lastSale.priceJpy) }) }}</p>
+              <p>{{ $t('states.lastSoldInfo', { date: saleDate(current.lastSale), price: formatYen(current.lastSale.priceJpy) }) }}</p>
               <button type="button" class="btn" @click="showAll(current.stats.grade)">{{ $t('states.switchToAll') }}</button>
             </div>
           </section>

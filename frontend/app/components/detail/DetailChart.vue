@@ -103,8 +103,10 @@ const tip = computed(() => {
   const p = active.value
   if (!p) return null
   const right = p.x > width.value / 2
+  const approx = data.value?.series.some((s) => s.points.some((q) => q.saleId === p.saleId && q.soldOnApprox))
+  const date = approx ? t('common.approxDate', { date: fullDate(p.soldOn) }) : fullDate(p.soldOn)
   return {
-    head: `${formatGradeLabel(p.grade)} ${fullDate(p.soldOn)}`,
+    head: `${formatGradeLabel(p.grade)} ${date}`,
     price: formatYen(p.priceJpy),
     platform: p.platform.name,
     outlier: p.outlier,

@@ -345,8 +345,23 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
 
   it('lists platforms', async () => {
     assert.deepEqual((await get('/platforms')).json().data.items, [
-      { id: 'demo_market', name: 'Demo', isActive: true }, { id: 'old_market', name: 'Old', isActive: false },
+      { id: 'demo_market', name: 'Demo', isActive: true }, { id: 'mercari', name: 'メルカリ', isActive: true },
+      { id: 'old_market', name: 'Old', isActive: false }, { id: 'snkrdunk', name: 'SNKRDUNK', isActive: true },
+      { id: 'yahoo_auction', name: 'Yahoo!オークション', isActive: true },
     ]);
+  });
+
+  it('carries an approximate date from a manual sale or a review to the sale', async () => {
+    const added = (await post('/sales', sale({ soldOnApprox: true }))).json().data;
+    assert.equal(added.soldOnApprox, true);
+    assert.equal((await post('/sales', sale({ soldOnApprox: 'yes' }))).statusCode, 422);
+
+    const csv = (await upload(`${HEAD}\n${line('approx1', 'PSA10 TDGS-JP040,,,,')}`)).json().data;
+    const [item] = (await get(`/reviews?importId=${csv.id}`)).json().data.items;
+    assert.equal(item.soldOnApprox, false);
+    await db.pool.query('UPDATE review_queue SET sold_on_approx = true WHERE id = $1', [item.id]);
+    const approved = await post(`/reviews/${item.id}/approve`, { cardId, grade: 'PSA-10' });
+    assert.equal(approved.json().data.soldOnApprox, true);
   });
 
   it('adds a sale once, with an audit entry', async () => {
@@ -358,7 +373,7 @@ describe('admin endpoints', { skip: !TEST_DATABASE_URL && 'TEST_DATABASE_URL is 
     const data = response.json().data;
     assert.deepEqual(
       { ...data, id: '' },
-      { id: '', cardId, grade: 'ARS-10plus', priceJpy: 198000, soldOn: '2026-12-23',
+      { id: '', cardId, grade: 'ARS-10plus', priceJpy: 198000, soldOn: '2026-12-23', soldOnApprox: false,
         platform: { id: 'demo_market', name: 'Demo' }, url: 'https://example.com/1', linkStatus: 'unknown', isDemo: true },
     );
     assert.equal(invalidated, calls + 1);

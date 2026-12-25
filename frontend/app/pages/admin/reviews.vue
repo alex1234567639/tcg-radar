@@ -278,9 +278,9 @@ load().then(openWanted)
     <div v-if="loaded && !items.length && !loading" class="state">
       <p ref="emptyEl" class="msg" tabindex="-1">{{ filters.status === 'pending' ? '沒有要審的了' : `沒有${REVIEW_STATUS_TEXT[filters.status]}的項目` }}</p>
       <p v-if="filters.verdict || filters.isDemo || filters.importId">這是目前篩選條件的結果，拿掉條件可能還有。</p>
-      <p v-else-if="filters.status === 'pending'">匯入 CSV 時判斷不出來的成交會出現在這裡。</p>
+      <p v-else-if="filters.status === 'pending'">匯入 CSV 或貼上成交時判斷不出來的會出現在這裡。</p>
       <NuxtLink v-if="filters.verdict || filters.isDemo || filters.importId" class="btn" :to="filterLink({ verdict: '', isDemo: '', importId: '' })">拿掉篩選條件</NuxtLink>
-      <NuxtLink v-else class="btn" to="/admin/imports">匯入 CSV</NuxtLink>
+      <NuxtLink v-else class="btn" to="/admin/paste">貼上成交</NuxtLink>
     </div>
 
     <div v-else-if="items.length" class="ad-work" :class="{ dim: loading && !busy && position < 0 }">
@@ -300,7 +300,7 @@ load().then(openWanted)
           >
             <span class="ti" lang="ja">{{ item.title || item.listingId }}</span>
             <span class="meta">
-              <b class="nw">{{ formatYen(item.priceJpy) }}</b><span class="nw">{{ formatDate(item.soldOn, site.today) }}</span>
+              <b class="nw">{{ formatYen(item.priceJpy) }}</b><span class="nw">{{ formatSoldOn(item.soldOn, item.soldOnApprox, site.today) }}</span>
               <span class="nw">{{ VERDICT_TEXT[item.verdict] }}</span><AdminDatasetTag :is-demo="item.isDemo" />
             </span>
           </li>

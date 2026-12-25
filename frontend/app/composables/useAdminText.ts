@@ -10,7 +10,8 @@ export const OTHER_RARITIES_TEXT: Record<OtherRarities, string> = { unknown: '�
 export const REVIEW_STATUS_TEXT = { pending: '待審', approved: '已核准', dismissed: '已略過' } as const
 export const VERDICT_TEXT = { needs_review: '需要確認', rejected: '建議略過' } as const
 
-export const REASON_TEXT: Record<ReasonCode, string> = {
+export const REASON_TEXT: Record<ReasonCode | 'HELD_BY_OWNER', string> = {
+  HELD_BY_OWNER: '貼上時沒有勾選收錄，所以放進待審',
   NOT_ACTUALLY_GRADED: '標題寫的是「相当」「狙い」或未鑑定，不是已鑑定的卡',
   LOT: '多張、組合或整批販售',
   COUNTERFEIT_OR_REPRINT: '仿製、自製或復刻',
@@ -122,6 +123,10 @@ export function fieldErrorText({ field, code }: FieldError): string {
   if (code === 'INVALID_ENCODING') return '超過 1,000 字，或有無法儲存的字元'
   return inputErrorText(code)
 }
+
+/** Where the rows came from: the file, or a paste. */
+export const importName = ({ source, fileName, id }: { source: string, fileName: string | null, id: string | null }): string =>
+  source === 'paste' ? `貼上 #${id}` : fileName || `匯入 #${id}`
 
 export const EXPIRED_TEXT = '登入已過期，這次沒有送出。重新登入後再按一次。'
 /** Takes the place of EXPIRED_TEXT once the session is back. */

@@ -5,6 +5,7 @@
     "sampleNotice": "價格與成交紀錄皆為虛構，不是真實成交。",
     "lowSample": "樣本少",
     "approx": "約",
+    "approxDate": "約 {date}",
     "rarity": {
       "relief": "浮雕",
       "holographic": "雷射"

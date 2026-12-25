@@ -1,6 +1,7 @@
 // Pure helpers of the back office. No Nuxt imports, so node --test can load this file.
 import type { AdminSaleInput, FieldError, GradeToken } from '../types/api.ts'
 import { isHttpUrl, parseImportPrice } from '../../../backend/src/core/import-csv.ts'
+import { formatDate } from '../utils/format.ts'
 import { CSV_COLUMNS } from './useAdminText.ts'
 
 export const MAX_CSV_BYTES = 5 * 1024 * 1024
@@ -73,6 +74,10 @@ export function safeReturn(path: string | null): string | null {
   if (url.origin !== 'http://site.invalid' || !/^\/admin(\/|$)/.test(url.pathname) || /^\/admin\/login\/?$/.test(url.pathname)) return null
   return url.pathname + url.search
 }
+
+/** An approximate date must never read as an exact one. */
+export const formatSoldOn = (soldOn: string, approx: boolean | undefined, today: string | null): string =>
+  `${approx ? '約 ' : ''}${formatDate(soldOn, today)}`
 
 /** '12/25 12:00' in Tokyo, where every date of this site is counted. */
 export function formatTokyoTime(iso: string, today: string | null): string {

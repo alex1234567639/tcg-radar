@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GradeToken, StatsPeriod } from '~/types/api'
 
+const saleDate = useSaleDate()
 const props = defineProps<{ entries: GradeEntry[], selected: GradeToken | null, period: StatsPeriod }>()
 const emit = defineEmits<{ select: [grade: GradeToken] }>()
 const { approx } = useCurrency()
@@ -33,7 +34,7 @@ const rows = computed(() => ladderRows(props.entries))
             <span class="c-a">
               <span class="yen ln2"><span class="vh">{{ $t('detail.lastSold') }} </span>{{ formatYen(cell.entry!.stats.latest.priceJpy) }}</span>
               <span class="ln">
-                <span class="nw">{{ formatDate(cell.entry!.stats.latest.soldOn, site.today) }}</span>
+                <span class="nw">{{ saleDate(cell.entry!.stats.latest, site.today) }}</span>
                 <span v-if="approx(cell.entry!.stats.latest.priceJpy)" class="nw">{{ approx(cell.entry!.stats.latest.priceJpy) }}</span>
               </span>
             </span>
@@ -47,7 +48,7 @@ const rows = computed(() => ladderRows(props.entries))
           </template>
           <template v-else>
             <span class="na c-a">{{ $t('states.noSalesPeriod', { days: period }) }}</span>
-            <span class="na c-med">{{ $t('detail.lastTime', { date: fullDate(cell.entry!.lastSale.soldOn), price: formatYen(cell.entry!.lastSale.priceJpy) }) }}</span>
+            <span class="na c-med">{{ $t('detail.lastTime', { date: saleDate(cell.entry!.lastSale), price: formatYen(cell.entry!.lastSale.priceJpy) }) }}</span>
           </template>
         </button>
       </template>

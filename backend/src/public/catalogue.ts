@@ -43,6 +43,7 @@ interface SummaryRecord {
   saleId: string;
   priceJpy: number;
   soldOn: string;
+  soldOnApprox: boolean;
   count180: number;
 }
 
@@ -67,7 +68,7 @@ async function load(ctx: AppContext, today: string): Promise<Catalogue> {
     ctx.pool.query<SummaryRecord>(
       `SELECT DISTINCT ON (card_print_id, grading_company, grade)
               card_print_id AS "cardId", grading_company AS company, grade,
-              id AS "saleId", price_jpy AS "priceJpy", sold_on AS "soldOn",
+              id AS "saleId", price_jpy AS "priceJpy", sold_on AS "soldOn", sold_on_approx AS "soldOnApprox",
               (count(*) FILTER (WHERE sold_on >= $3)
                  OVER (PARTITION BY card_print_id, grading_company, grade))::int AS count180
          FROM sales

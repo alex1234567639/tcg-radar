@@ -185,6 +185,23 @@ describe('public endpoints', { skip: !TEST_DATABASE_URL }, () => {
     assert.equal((await get(`/cards/${card.a}/stats?period=all`)).data.grades[1].stats.from, null);
   });
 
+  it('marks an approximate sale date wherever a sale date is given', async () => {
+    const id = (await db.pool.query(
+      `UPDATE sales SET sold_on_approx = true WHERE id = (SELECT id FROM sales WHERE card_print_id = $1
+         AND grading_company = 'ARS' AND is_demo) RETURNING id`, [card.a])).rows[0].id;
+    invalidate();
+    const sales = (await get(`/cards/${card.a}/sales?grade=ARS-10plus&period=all`)).data;
+    assert.deepEqual(sales.items.map((i: any) => [i.sale.id, i.sale.soldOnApprox]), [[id, true]]);
+    const [psa, ars] = (await get(`/cards/${card.a}/stats?period=all`)).data.grades;
+    assert.deepEqual([psa.stats.latest.soldOnApprox, psa.lastSale.soldOnApprox], [false, false]);
+    assert.deepEqual([ars.stats.latest.soldOnApprox, ars.lastSale.soldOnApprox], [true, true]);
+    const chart = (await get(`/cards/${card.a}/chart?grade=ARS-10plus&period=all`)).data;
+    assert.equal(chart.series[0].points[0].soldOnApprox, true);
+    const list = (await get('/cards?grade=ARS-10plus')).data;
+    assert.equal(list.items[0].cells[0].latest.soldOnApprox, true);
+    assert.ok((await get('/home')).data.recentSales.every((r: any) => r.sale.soldOnApprox === false));
+  });
+
   it('sales: cursor pages cover every row once, also when a sale arrives in between', async () => {
     const url = `/cards/${card.a}/sales?grade=PSA-10&limit=3`;
     const first = (await get(url)).data;

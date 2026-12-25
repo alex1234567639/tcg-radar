@@ -88,7 +88,7 @@ defineExpose({ focus: () => heading.value?.focus(), focusFailure })
 
     <dl class="ad-facts">
       <div><dt>價格</dt><dd class="yen">{{ formatYen(item.priceJpy) }}</dd></div>
-      <div><dt>成交日</dt><dd>{{ formatDate(item.soldOn, today) }}</dd></div>
+      <div><dt>成交日</dt><dd>{{ formatSoldOn(item.soldOn, item.soldOnApprox, today) }}</dd></div>
       <div><dt>平台</dt><dd>{{ platform }}</dd></div>
       <div><dt>商品編號</dt><dd class="ad-brk">{{ item.listingId }}</dd></div>
       <div class="wide">

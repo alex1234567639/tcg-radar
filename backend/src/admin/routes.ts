@@ -6,6 +6,7 @@ import { ApiError } from '../http/errors.ts';
 import { registerAuthRoutes, registerGuard } from './auth.ts';
 import { registerCardRoutes } from './cards.ts';
 import { registerImportRoutes } from './imports.ts';
+import { registerPasteRoutes } from './pastes.ts';
 import { registerReviewRoutes } from './reviews.ts';
 import { registerSaleRoutes } from './sales.ts';
 
@@ -22,6 +23,7 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
   registerSaleRoutes(app, ctx);
   await registerImportRoutes(app, ctx);
   registerReviewRoutes(app, ctx);
+  registerPasteRoutes(app, ctx);
   // After the imports, which register the multipart parser.
   registerCardRoutes(app, ctx);
 }

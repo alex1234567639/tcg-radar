@@ -5,6 +5,7 @@
     "sampleNotice": "Prices and sales records are fictional, not real sales.",
     "lowSample": "Few sales",
     "approx": "approx.",
+    "approxDate": "about {date}",
     "rarity": {
       "relief": "Ultimate Rare",
       "holographic": "Ghost Rare"

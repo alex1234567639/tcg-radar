@@ -68,7 +68,7 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
     // A card created a moment ago may not be in the cached catalogue yet.
     const known = window.filter((s) => all.cards.has(s.cardPrintId));
     const movers = rankMovers(known, { ...options, limit: 3 });
-    const withCard = (m: (typeof movers.up)[number]) => ({ card: all.cards.get(m.cardPrintId)!, stats: toApiStats(m) });
+    const withCard = (m: (typeof movers.up)[number]) => ({ card: all.cards.get(m.cardPrintId)!, stats: toApiStats(m, known) });
     return envelope(ctx, {
       recentSales: recent
         .filter((s) => all.cards.has(s.cardPrintId))
@@ -148,7 +148,7 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
           { company: b.last.gradingCompany, grade: b.last.grade },
         ))
       .map(({ list, last }) => ({
-        stats: toApiStats(computeGradeStats(list, last, { now: ctx.now(), period })),
+        stats: toApiStats(computeGradeStats(list, last, { now: ctx.now(), period }), list),
         lastSale: saleRef(last),
       }));
     return envelope(ctx, { period, grades });
@@ -206,6 +206,7 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
           points: groups[i]!.toReversed().map((s) => ({
             saleId: s.id,
             soldOn: s.soldOn,
+            soldOnApprox: s.soldOnApprox,
             priceJpy: s.priceJpy,
             platform: { id: s.platform, name: s.platformName },
             outlier: marks.get(s.id) ?? null,

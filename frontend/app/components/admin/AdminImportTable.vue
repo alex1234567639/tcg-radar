@@ -8,13 +8,13 @@ defineProps<{ items: ImportRecord[], today: string | null }>()
   <table class="t ad-t ad-imps">
     <thead>
       <tr>
-        <th scope="col">檔名</th><th scope="col">時間（東京）</th><th scope="col">種類</th><th scope="col" class="r">總列數</th>
+        <th scope="col">來源</th><th scope="col">時間（東京）</th><th scope="col">種類</th><th scope="col" class="r">總列數</th>
         <th scope="col" class="r">收錄</th><th scope="col" class="r">需要確認</th><th scope="col" class="r">建議略過</th><th scope="col" class="r">錯誤</th>
       </tr>
     </thead>
     <tbody>
       <tr v-for="r in items" :key="r.id!">
-        <th scope="row"><NuxtLink class="lnk ad-tap" :to="`/admin/imports/${r.id}`">{{ r.fileName || `匯入 #${r.id}` }}</NuxtLink></th>
+        <th scope="row"><NuxtLink class="lnk ad-tap" :to="`/admin/imports/${r.id}`">{{ importName(r) }}</NuxtLink></th>
         <td class="nw">{{ formatTokyoTime(r.createdAt, today) }}</td>
         <td><AdminDatasetTag :is-demo="r.isDemo" /></td>
         <td class="r"><span class="ad-k">總列數 </span>{{ formatNumber(r.totalRows) }}</td>

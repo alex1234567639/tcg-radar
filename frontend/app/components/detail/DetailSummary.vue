@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GradeStats } from '~/types/api'
 
+const saleDate = useSaleDate()
 const props = defineProps<{ stats: GradeStats }>()
 const { approx, currency } = useCurrency()
 const yen = (v: number | null) => (v === null ? '—' : formatYen(v))
@@ -14,7 +15,7 @@ const converted = computed(() => {
 
 <template>
   <div v-if="stats.latest">
-    <p class="sub">{{ $t('detail.lastSold') }} {{ fullDate(stats.latest.soldOn) }}</p>
+    <p class="sub">{{ $t('detail.lastSold') }} {{ saleDate(stats.latest) }}</p>
     <p class="big">{{ formatYen(stats.latest.priceJpy) }}</p>
     <p v-if="converted.length" class="fx"><span v-for="v in converted" :key="v" class="nw">{{ v }}</span></p>
     <template v-if="stats.lowSample">

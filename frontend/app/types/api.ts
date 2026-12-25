@@ -63,6 +63,8 @@ export interface Sale {
   grade: GradeToken
   priceJpy: number
   soldOn: TokyoDate
+  /** `soldOn` is only approximately known: write "約" with it. */
+  soldOnApprox: boolean
   platform: Platform
   url: string
   linkStatus: 'unknown' | 'alive' | 'dead'
@@ -73,6 +75,7 @@ export interface LatestSale {
   saleId: string
   priceJpy: number
   soldOn: TokyoDate
+  soldOnApprox: boolean
 }
 
 export interface GradeStats {
@@ -155,7 +158,7 @@ export interface CardSalesData {
 // GET /cards/{id}/chart
 export interface ChartSeries {
   grade: GradeToken
-  points: { saleId: string, soldOn: TokyoDate, priceJpy: number, platform: { id: string, name: string }, outlier: Outlier }[]
+  points: { saleId: string, soldOn: TokyoDate, soldOnApprox: boolean, priceJpy: number, platform: { id: string, name: string }, outlier: Outlier }[]
   line: { on: TokyoDate, medianJpy: number }[]
 }
 
@@ -235,7 +238,8 @@ export interface ImportRowError {
 export interface ImportRecord {
   id: string | null
   source: string
-  fileName: string
+  /** Null when the rows were pasted. */
+  fileName: string | null
   isDemo: boolean
   dryRun: boolean
   status: string
@@ -268,6 +272,8 @@ export interface ReviewItem {
   url: string
   priceJpy: number
   soldOn: TokyoDate
+  /** `soldOn` is a guess of the owner's or of the page's: shown with 約. */
+  soldOnApprox: boolean
   parsed: {
     gradingCompany: GradingCompany | null
     grade: Grade | null
@@ -345,4 +351,37 @@ export interface CardImportRecord {
   changes: CardImportChange[]
   rowErrors: ImportRowError[]
   ignoredColumns: string[]
+}
+
+/** One item of POST /admin/pastes/preview, in the order of the rows sent. */
+export interface PastePreviewItem {
+  state: 'new' | 'recorded' | 'pending' | 'dismissed'
+  /** The sale when recorded, else the review item. */
+  existingId: string | null
+  verdict: 'accepted' | 'needs_review' | 'rejected'
+  reasons: ReasonCode[]
+  grade: GradeToken | null
+  cardId: string | null
+  candidates: CardSummary[]
+  matchedBy: 'number' | 'name' | null
+}
+
+export interface PasteRowInput {
+  platformId: string
+  listingId: string
+  title: string
+  priceJpy: number
+  soldOn: TokyoDate
+  soldOnApprox: boolean
+}
+export interface PasteSaleInput extends PasteRowInput {
+  cardId: string
+  grade: GradeToken
+}
+/** Body of POST /admin/pastes. */
+export interface PasteRecordInput {
+  isDemo: false
+  sales: PasteSaleInput[]
+  reviews: PasteRowInput[]
+  dismissed: PasteRowInput[]
 }
